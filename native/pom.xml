@@ -5,12 +5,11 @@
         <groupId>io.bosonnetwork</groupId>
         <artifactId>boson-quiche-parent</artifactId>
         <version>0.30.1.1-SNAPSHOT</version>
-        <relativePath>../pom.xml</relativePath>
     </parent>
     <artifactId>boson-quiche-native</artifactId>
     <packaging>pom</packaging>
-    <name>Boson Quiche Desktop Natives</name>
-    <description>Prebuilt desktop JNI libraries for BosonQuiche.</description>
+    <name>Boson Quiche Natives</name>
+    <description>JNI libraries for BosonQuiche.</description>
     <url>https://github.com/bosonnetwork/BosonQuiche</url>
     <properties>
         <!-- Maven drives CMake; CMake decides what native code is built. -->

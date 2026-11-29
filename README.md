@@ -171,7 +171,7 @@ amd64/arm64 jobs. It never signs or publishes: release artifacts still come from
 the pinned builder path described above, because runner images drift and the
 frozen checksums require byte-identical rebuilds.
 
-## Release preparation
+## Building the distribution
 
 Build and record the complete local distribution with:
 
@@ -190,14 +190,84 @@ installs one: `sdkmanager "ndk;<revision>"` or an explicit `ANDROID_NDK_HOME`
 supplies it, and `python3 scripts/check_toolchain.py` reports what the machine
 provides before you build.
 
-After setting a matching release version before building, freeze the exact
-artifact files with `python3 scripts/prepare_release.py --version 0.30.1.1`.
-Preparation rejects snapshots, mixed versions, stale inputs and incomplete
-build validation. Standard Maven packaging, signing and publishing check that
-the outputs match the frozen artifact checksums;
-publication waits for manual review in the Portal. Normal builds remain
-credential-free. See [RELEASING.md](RELEASING.md) for validation evidence,
-immutable outputs, disposable-key tests and the user-run upload command.
+## Preparing a release
+
+The release version is a build input, so it comes first. For upstream quiche
+`0.30.1`, binding releases are `0.30.1.1`, `0.30.1.2` and so on: set the root POM
+version and the parent version of the three child POMs together, keep
+`quiche.version` on the pinned tag, and leave `quiche.binding.abi` alone unless
+the JNI contract changes. The native libraries embed the binding version, so
+rebuild after the change instead of renaming snapshot outputs.
+
+Confirm the toolchain with `scripts/check_toolchain.py --mode cross-build`, then
+build and record as described above. The record lands in
+`.build/validation/build.json` with the same table in `summary.md`, and it has to
+report `scope: distribution`: a partial record cannot qualify a release.
+`build_all` also reports publication qualification, which stays `incomplete`
+until the Windows runtimes, the packaged JVM consumer and both Android page-size
+runs exist. Produce those with [consumer verification](test-tooling/README.md)
+and fold the receipts back in:
+
+```sh
+python3 scripts/build_all.py --targets all --prebuilt \
+    --android-sdk "$ANDROID_HOME" --serial emulator-5584 \
+    --evidence .build/qualification/jvm/jvm-consumers.json \
+    --evidence .build/qualification/android16k-android-r8.json \
+    --evidence .build/qualification/android16k-android-16k.json
+```
+
+Freeze the checksummed payload from that record:
+
+```sh
+python3 scripts/prepare_release.py --version 0.30.1.1
+```
+
+`.build/releases/0.30.1.1/` then holds `repository/` with the exact 15 files,
+`manifest.json` and `SHA256SUMS`. Preparation rejects snapshots, qualifiers,
+mixed versions, stale inputs and incomplete validation, never overwrites an
+existing candidate, and makes the copy read-only. Re-check a candidate with
+`python3 scripts/verify_release.py --directory "$PWD/.build/releases/0.30.1.1"`.
+
+## Publishing a release
+
+Maven drives signing and the Central upload from the frozen directory; the
+absolute `release.directory` property is what activates both. They need Maven
+3.9.2+, a `central` server entry and the intended GPG key, and they reject
+`-pl`, `-N`, `-rf`, `-f` and every skip flag. Each module's outputs are compared
+with the frozen checksums before verify-phase signing and again before install.
+
+```sh
+# 1. Sign and validate locally: no upload, no Central extension loaded
+mvn -Drelease.directory="$PWD/.build/releases/0.30.1.1" verify
+
+# 2. Produce the complete Central bundle, still without credentials
+mvn -Prelease-bundle -Drelease.directory="$PWD/.build/releases/0.30.1.1" deploy
+
+# 3. Verify the bundle and keep it as the signed candidate
+python3 scripts/verify_bundle.py \
+    --directory "$PWD/.build/releases/0.30.1.1" \
+    --keyring /absolute/path/to/exported-public-keyring.gpg
+
+# 4. Upload; publishing the deployment stays a manual step in the Portal
+mvn -Ppublish -Drelease.directory="$PWD/.build/releases/0.30.1.1" deploy
+```
+
+`-Prelease-bundle` fixes the Central plugin's `skipUpload` and leaves the ZIP at
+`target/central-publishing/central-bundle.zip`; it still needs Maven's online
+mode to resolve dependencies. `-Ppublish` uploads with
+`publishingServerId=central`, `waitUntil=validated` and `autoPublish=false`, so
+the last action is taken in the
+[Central Portal](https://central.sonatype.com/publishing/deployments).
+`verify_bundle.py` checks all 15 body hashes, the detached signatures and the
+generated checksum sidecars, then copies the untouched ZIP to
+`.build/releases/0.30.1.1-signed/` with its own manifest and `SHA256SUMS`.
+
+An incomplete qualification record stops step 4 with `Release qualification is
+incomplete: ...` but does not stop steps 1-3, so signing and bundling can be
+rehearsed. Normal builds stay credential-free: nothing here runs during
+`mvn verify` without `release.directory`. [RELEASING.md](RELEASING.md) carries the
+full contract: evidence fields, immutable outputs, the disposable-key workflow
+and the upload notes.
 
 ## Distribution verification
 
@@ -229,7 +299,8 @@ Cargo lockfile and features as the Maven build, and it never passes compiler or
 linker flags itself: those live in `native/cmake`, in the presets and in the
 Docker images. These checks validate static-library compilation and
 architecture. Windows checks also validate C-API linking and PE metadata; they
-do not execute the Windows binaries.
+do not execute the Windows binaries. [native/README.md](native/README.md)
+describes the module, its scripts and the boundary with Maven in detail.
 
 `native/CMakePresets.json` describes every target. Host presets carry the
 deployment target, the JNI platform and the target triple; `android-arm64`

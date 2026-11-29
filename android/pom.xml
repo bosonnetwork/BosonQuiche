@@ -5,7 +5,6 @@
         <groupId>io.bosonnetwork</groupId>
         <artifactId>boson-quiche-parent</artifactId>
         <version>0.30.1.1-SNAPSHOT</version>
-        <relativePath>../pom.xml</relativePath>
     </parent>
     <artifactId>boson-quiche-android</artifactId>
     <packaging>aar</packaging>
@@ -21,7 +20,12 @@
     <url>https://github.com/bosonnetwork/BosonQuiche</url>
     <build>
         <plugins>
-            <!-- Use the aar artifact handler/lifecycle; ZIP assembly below replaces legacy SDK goals. -->
+            <!-- The plugin is here for one thing: the "aar" artifact handler, which
+                 Maven has no built-in equivalent for. Its lifecycle would otherwise
+                 run generate-sources, emma, proguard and aar, all of which need a
+                 full Android SDK; the four executions below switch them off. The
+                 AAR body is assembled by native/scripts/package_artifacts.py and
+                 zipped by the jar plugin. -->
             <plugin>
                 <groupId>com.simpligility.maven.plugins</groupId>
                 <artifactId>android-maven-plugin</artifactId>
@@ -45,10 +49,6 @@
                         <phase>none</phase>
                     </execution>
                 </executions>
-                <configuration>
-                    <includeLibsJarsFromAar>false</includeLibsJarsFromAar>
-                    <includeLibsJarsFromApklib>false</includeLibsJarsFromApklib>
-                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
