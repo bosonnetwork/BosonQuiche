@@ -71,10 +71,7 @@ def validate(target):
                 'binary_name': TARGETS[target].binary, 'baseline': TARGETS[target].baseline,
                 'toolchains': json.loads((ROOT / 'native/toolchains.json').read_text()),
                 'cargo_lock_sha256': digest(ROOT / 'native/Cargo.lock'),
-                'cmake_sha256': digest(ROOT / 'native/CMakeLists.txt'),
-                'cmake_presets_sha256': digest(ROOT / 'native/CMakePresets.json'),
-                'cmake_support_sha256': identity({str(path.relative_to(ROOT / 'native')): digest(path)
-                    for path in sorted((ROOT / 'native/cmake').rglob('*')) if path.is_file()}),
+                **config.cmake_identity(),
                 'jni_declarations_sha256': digest(ROOT / 'api/src/main/java/io/bosonnetwork/quiche/Native.java'),
                 'jni_sources_sha256': identity({str(path.relative_to(ROOT / 'native')): digest(path)
                     for path in sorted((ROOT / 'native/src/main/c').glob('*')) if path.is_file()})}

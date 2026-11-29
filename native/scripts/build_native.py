@@ -33,6 +33,7 @@ import subprocess
 import sys
 
 import buildlog
+import native_copyright as copyright
 import native_config as config
 import native_toolchains as toolchains
 from native_config import (ROOT, TAG, ARCHIVE_URL, ARCHIVE_SHA256, FEATURES, TARGETS,
@@ -107,10 +108,7 @@ def build_inputs(target, source_hash, binding_version, pins, tools):
             'jni_sources_sha256': identity({str(path.relative_to(ROOT / 'native')): digest(path) for path in
                 sorted((ROOT / 'native/src/main/c').glob('*')) if path.is_file()}),
             'jni_declarations_sha256': digest(ROOT / 'api/src/main/java/io/bosonnetwork/quiche/Native.java'),
-            'cmake_sha256': digest(ROOT / 'native/CMakeLists.txt'),
-            'cmake_presets_sha256': digest(ROOT / 'native/CMakePresets.json'),
-            'cmake_support_sha256': identity({str(path.relative_to(ROOT / 'native')): digest(path)
-                for path in sorted((ROOT / 'native/cmake').rglob('*')) if path.is_file()})}
+            **config.cmake_identity()}
 
 
 def jni_headers(target, pins):
@@ -302,7 +300,7 @@ def configure_build_install(target, source, work, inputs, pins, cache, stage, en
         report.update(windows_sdk['report'])
         report['c_api_link_proof'] = toolchains.link_windows_smoke(
             archive, target, work, source, windows_sdk['sdk'], llvm_tools(), env,
-            (ROOT / 'native/copyright-header.txt').read_text())
+            copyright.header())
     elif target == 'android-arm64':
         ndk = toolchains.ndk_path(pins)
         report.update(ndk=pins['android'], compiler=output(
@@ -348,7 +346,7 @@ def update_notices(pins):
     work.mkdir(parents=True)
     source = config.prepare_source('')
     driver = toolchains.prepare_driver(source, work, ROOT / 'native/Cargo.lock',
-                                       ROOT / 'native/copyright-header.txt')
+                                       copyright.header())
     env = config.clean_environment()
     env['CARGO_HOME'] = str(ROOT / '.build/cache' /
                             ('cargo-home-macos' if platform.system() == 'Darwin' else 'cargo-home'))
@@ -422,10 +420,12 @@ def build_in_container(target, stage, pins, test_natives, destination=Path('/out
 def run_container(target, source, work, tools, stage, test_natives=False):
     """Mount selected sources and final outputs; keep heavy work in a Docker volume."""
     volume = config.docker_cache_volume(target, tools['image_arch'])
-    # inspect_binary checks the exported symbols against the Java declarations,
-    # so that single file travels with the sources.
+    # Only what the container needs travels with the project: the native tree,
+    # the licence that generated sources quote, and the single Java file whose
+    # declarations inspect_binary compares the exported symbols against.
     mounts = [(source, '/source', True), (work, '/output', False),
               (ROOT / 'native', '/project/native', True),
+              (ROOT / 'LICENSE', '/project/LICENSE', True),
               (ROOT / 'api/src/main/java/io/bosonnetwork/quiche/Native.java',
                '/project/api/src/main/java/io/bosonnetwork/quiche/Native.java', True)]
     command = ['docker', 'run', '--rm', '--platform', 'linux/' + tools['image_arch'],
@@ -546,7 +546,7 @@ def main(argv=None):
             parser.error('--update-lock requires one build target')
         work = ROOT / '.build/lock-refresh'
         driver = toolchains.prepare_driver(source, work, ROOT / 'native/Cargo.lock',
-                                           ROOT / 'native/copyright-header.txt')
+                                           copyright.header())
         env = config.clean_environment()
         env['CARGO_HOME'] = str(ROOT / '.build/cache/cargo-home-macos')
         execute('cargo', 'generate-lockfile', '--manifest-path', str(driver / 'Cargo.toml'), env=env)

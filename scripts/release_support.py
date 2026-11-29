@@ -122,18 +122,20 @@ def source_fingerprint():
             and path.suffix != '.pyc'
             and path.name not in ('.DS_Store', 'local.properties')
         )
+    # The pinned upstream inputs and the build recipes. codegen/ itself is not
+    # hashed: it cannot change an artifact without rewriting api/src or
+    # native/src, and those outputs are hashed instead.
     files.extend(
         ROOT / 'native' / name
         for name in (
-            'quiche.h',
             'quiche.json',
-            'api-docs.json',
             'Cargo.lock',
             'CMakeLists.txt',
             'toolchains.json',
-            'copyright-header.txt',
         )
     )
+    # The generated sources carry a comment derived from this file.
+    files.append(ROOT / 'LICENSE')
     return config.identity(
         {
             path.relative_to(ROOT).as_posix(): config.digest(path)

@@ -25,8 +25,7 @@ import re
 import textwrap
 
 ROOT = Path(__file__).resolve().parents[1]
-SNAPSHOT = json.loads((ROOT / 'native/api-docs.json').read_text())
-HEADER = (ROOT / 'native/copyright-header.txt').read_text()
+SNAPSHOT = json.loads((Path(__file__).resolve().parent / 'api-docs.json').read_text())
 TYPE_MAP = {'Config': 'lib.Config', 'Connection': 'lib.Connection', 'RecvInfo': 'lib.RecvInfo',
             'SendInfo': 'lib.SendInfo', 'Stats': 'lib.Stats', 'TransportParams': 'params.TransportParams',
             'PathStats': 'path.PathStats', 'PathEvent': 'path.PathEvent', 'PathState': 'path.PathState',

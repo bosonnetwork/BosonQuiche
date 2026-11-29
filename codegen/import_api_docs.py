@@ -24,6 +24,8 @@ import json
 from pathlib import Path
 import re
 
+import pin as pinned
+
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = r'(?P<docs>(?:[ \t]*///[^\n]*\n)+)(?:[ \t]*#\[[^\n]*\]\n|[ \t]*\n)*'
 ITEM = re.compile(DOCS + r'[ \t]*(?:(?:pub(?:\([^)]*\))?|const|unsafe|async)\s+)*(?P<kind>fn|struct|enum)\s+(?P<name>\w+)', re.M)
@@ -42,12 +44,14 @@ def main():
     parser.add_argument('source', type=Path, help='quiche 0.30.1 source root')
     args = parser.parse_args()
     base = args.source / 'quiche/src'
-    if (args.source / 'quiche/include/quiche.h').read_bytes() != (ROOT / 'native/quiche.h').read_bytes():
+    page = pinned.verify_header()['tag']
+    if (args.source / 'quiche/include/quiche.h').read_bytes() != pinned.HEADER.read_bytes():
         raise SystemExit('The supplied source does not match the pinned public header')
     paths = {'lib': 'lib.rs', 'h3': 'h3/mod.rs', 'packet': 'packet.rs',
              'path': 'path.rs', 'error': 'error.rs', 'recovery': 'recovery/mod.rs',
              'params': 'transport_params.rs'}
-    snapshot = {'version': '0.30.1', 'source': 'https://github.com/cloudflare/quiche/tree/0.30.1',
+    snapshot = {'version': page,
+                'source': 'https://github.com/cloudflare/quiche/tree/' + page,
                 'notice': 'Documentation adapted from Cloudflare quiche under BSD-2-Clause; see NOTICE and META-INF/LICENSE-quiche.',
                 'types': {}, 'functions': {}}
     for module, filename in paths.items():
@@ -79,7 +83,7 @@ def main():
                 for member in pattern.finditer(contents):
                     members[member['name']] = text(member['docs'])
                 record['variants' if kind == 'enum' else 'fields'] = members
-    output = ROOT / 'native/api-docs.json'
+    output = pinned.DOCS
     output.write_text(json.dumps(snapshot, ensure_ascii=True, indent=2) + '\n', encoding='ascii')
     print('Imported documentation for', len(snapshot['types']), 'types and',
           sum(len(item.get('methods', {})) for item in snapshot['types'].values()), 'methods')

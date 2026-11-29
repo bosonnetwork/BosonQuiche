@@ -122,6 +122,26 @@ def identity(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode('ascii')).hexdigest()
 
 
+def cmake_identity():
+    """Hash the recipes that decide how a native library or a test fixture is built.
+
+    CMakeLists.txt and the presets are hashed directly; the support folder keeps
+    the toolchain files and the shared `.in` templates, and `src/test/c` keeps
+    the loader fixtures compiled by `--test-natives`.
+    """
+    support = {
+        str(path.relative_to(ROOT / 'native')): digest(path)
+        for folder in ('cmake', 'src/test/c')
+        for path in sorted((ROOT / 'native' / folder).rglob('*'))
+        if path.is_file()
+    }
+    return {
+        'cmake_sha256': digest(ROOT / 'native/CMakeLists.txt'),
+        'cmake_presets_sha256': digest(ROOT / 'native/CMakePresets.json'),
+        'cmake_support_sha256': identity(support),
+    }
+
+
 def write_if_changed(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists() or path.read_text() != text:
@@ -155,15 +175,10 @@ def clean_environment():
 
 def validate_inputs():
     pin = json.loads((ROOT / 'native/quiche.json').read_text())
-    if digest(ROOT / 'native/quiche.h') != pin['header_sha256']:
-        raise ValueError('Vendored quiche.h differs from the upstream pin')
     pom = ET.parse(ROOT / 'pom.xml').getroot()
     ns = {'m': 'http://maven.apache.org/POM/4.0.0'}
     if pom.findtext('m:properties/m:quiche.version', namespaces=ns) != pin['tag']:
         raise ValueError('Maven quiche.version differs from the upstream pin')
-    docs = json.loads((ROOT / 'native/api-docs.json').read_text())
-    if docs['version'] != pin['tag']:
-        raise ValueError('Documentation snapshot differs from the upstream pin')
     if not (ROOT / 'native/Cargo.lock').is_file():
         raise ValueError('Missing native/Cargo.lock; refresh it explicitly')
     return pom.findtext('m:version', namespaces=ns)

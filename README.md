@@ -536,13 +536,14 @@ exposed; the portable path-based functions are available. The deprecated
 `set_use_initial_max_data_as_flow_control_win` no-op is omitted. Rust-only APIs
 absent from `quiche.h` are outside this binding's scope.
 
-`scripts/generate_api.py` regenerates enums, configuration setters and numeric
-struct snapshots from `native/quiche.h`, using the full MIT header in
-`native/copyright-header.txt`. Generated Java/C files retain the
+`codegen/generate_api.py` regenerates enums, configuration setters and numeric
+struct snapshots from `codegen/quiche.h`, using the repository `LICENSE`
+rendered as a comment block. Generated Java/C files retain the
 generation marker immediately below that header. Review upstream changes,
 update the pin and header together, update `native/Cargo.lock`
 explicitly with the build script's `--update-lock`, then rerun the native tests. Do not replace the native
-library with an arbitrary quiche build.
+library with an arbitrary quiche build. The generation phase is documented in
+[codegen/README.md](codegen/README.md); nothing there runs during a build.
 
 ## Java API documentation
 
@@ -557,18 +558,18 @@ and in the generated documentation's `doc-files`.
 `mvn verify` generates HTML under `api/target/reports/apidocs/` and attaches
 `api/target/boson-quiche-0.30.1.1-SNAPSHOT-javadoc.jar`. JavaDoc uses full
 doclint and fails on warnings. Normal generation uses the checked-in snapshot
-`native/api-docs.json`, so no upstream checkout or network is needed.
+`codegen/api-docs.json`, so no upstream checkout or network is needed.
 
 To refresh documentation after reviewing an upstream release:
 
 ```sh
-python3 scripts/import_api_docs.py /absolute/path/to/quiche
-python3 scripts/generate_api.py
-python3 scripts/api_docs.py
+python3 codegen/import_api_docs.py /absolute/path/to/quiche
+python3 codegen/generate_api.py
+python3 codegen/api_docs.py
 mvn verify
 ```
 
-`scripts/api_docs.py` renders the snapshot and applies Java-specific contracts
+`codegen/api_docs.py` renders the snapshot and applies Java-specific contracts
 to handwritten public classes; the source generator uses the same renderer.
 Review the resulting comments when updating the upstream API. This process
 does not alter Java or native method implementations.
