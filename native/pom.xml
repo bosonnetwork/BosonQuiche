@@ -24,7 +24,6 @@
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>exec-maven-plugin</artifactId>
-                <version>3.5.0</version>
                 <executions>
                     <execution>
                         <id>cmake-configure</id>
@@ -317,26 +316,25 @@
                         </executions>
                     </plugin>
                     <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-antrun-plugin</artifactId>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
                         <executions>
                             <execution>
                                 <id>prepare-native-resources</id>
                                 <phase>prepare-package</phase>
                                 <goals>
-                                    <goal>run</goal>
+                                    <goal>exec</goal>
                                 </goals>
                                 <configuration>
-                                    <target>
-                                        <exec executable="python3" failonerror="true">
-                                            <arg value="${project.basedir}/scripts/package_artifacts.py" />
-                                            <arg value="desktop" />
-                                            <arg value="--output" />
-                                            <arg value="${project.build.directory}/native-resources" />
-                                            <arg value="--distribution" />
-                                            <arg value="true" />
-                                        </exec>
-                                    </target>
+                                    <executable>python3</executable>
+                                    <arguments>
+                                        <argument>${project.basedir}/scripts/package_artifacts.py</argument>
+                                        <argument>desktop</argument>
+                                        <argument>--output</argument>
+                                        <argument>${project.build.directory}/native-resources</argument>
+                                        <argument>--distribution</argument>
+                                        <argument>true</argument>
+                                    </arguments>
                                 </configuration>
                             </execution>
                         </executions>

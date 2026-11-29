@@ -133,24 +133,42 @@
                     </execution>
                 </executions>
             </plugin>
+            <!-- Building the AAR contents runs a process, so exec-maven-plugin owns
+                 it; the Ant tasks below only write files and stay in antrun. -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>prepare-aar-contents</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <executable>python3</executable>
+                            <arguments>
+                                <argument>${project.basedir}/../native/scripts/package_artifacts.py</argument>
+                                <argument>android</argument>
+                                <argument>--output</argument>
+                                <argument>${project.build.directory}/aar-contents</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-antrun-plugin</artifactId>
                 <executions>
                     <execution>
-                        <id>prepare-aar</id>
+                        <id>prepare-aar-classes</id>
                         <phase>prepare-package</phase>
                         <goals>
                             <goal>run</goal>
                         </goals>
                         <configuration>
                             <target>
-                                <exec executable="python3" failonerror="true">
-                                    <arg value="${project.basedir}/../native/scripts/package_artifacts.py" />
-                                    <arg value="android" />
-                                    <arg value="--output" />
-                                    <arg value="${project.build.directory}/aar-contents" />
-                                </exec>
                                 <jar destfile="${project.build.directory}/aar-contents/classes.jar" modificationtime="${project.build.outputTimestamp}" />
                             </target>
                         </configuration>
