@@ -68,8 +68,10 @@ def code_name(value):
 def markdown(text):
     """Translate prose and links; Rust examples remain in the linked upstream API."""
     text = re.split(r'^#{1,3} Examples?:?', text, flags=re.M)[0]
-    text = re.sub(r'^\s*\[[^\]]+\]:.*(?:\n|$)', '', text, flags=re.M)
+    text = re.sub(r'^\s*\[[^\]]+\]:[^\n]*(?:\n[ \t]+\S[^\n]*)*(?:\n|$)', '', text, flags=re.M)
     text = re.sub(r'```.*?```', '', text, flags=re.S)
+    text = text.replace('(`local_addr`, peer_addr`)', '(`local_addr`, `peer_addr`)')
+    text = text.replace('(`local`, peer_addr`)', '(`local`, `peer`)')
     text = re.sub(r'\[`([^`]+)`\](?:\([^)]*\))?', lambda match: '`' + code_name(match[1]) + '`', text)
     text = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', lambda match: match[1] if not match[2].startswith('http') else
                   '\x01' + match[1] + '\x02' + match[2] + '\x03', text)
@@ -418,6 +420,12 @@ def document(name, source):
                 description = 'the unsigned value in 0..2^62-1'
             elif parameter_name == 'value' and parameter_type == 'boolean':
                 description = 'whether this feature is enabled'
+            elif name == 'RecvInfo' and parameter_name == 'from':
+                description = 'the resolved remote source address'
+            elif name == 'RecvInfo' and parameter_name == 'to':
+                description = 'the resolved local destination address'
+            elif key == 'Quiche.headerInfo' and parameter_name == 'packet':
+                description = 'the direct packet buffer range (not consumed)'
             else:
                 description = PARAMS.get(parameter_name, 'the ' + parameter_name + ' value')
             tags.append('@param ' + parameter_name + ' ' + description)
@@ -446,12 +454,22 @@ def document(name, source):
                 result = 'the associated connection-ID sequence number'
             elif key == 'Quiche.version':
                 result = 'the native quiche version string'
+            elif key == 'Quiche.headerInfo':
+                result = 'the parsed packet-header snapshot'
             elif key == 'Quiche.getVarint':
                 result = 'the decoded unsigned 62-bit value'
             elif key in ('Quiche.putVarint', 'Quiche.retry', 'Quiche.negotiateVersion'):
                 result = 'the encoded byte count'
             elif key == 'H3Priority.parse':
                 result = 'the decoded priority parameters'
+            elif key in ('QuicheException.error', 'H3Exception.error'):
+                result = 'the mapped upstream error enum'
+            elif key == 'QuicheException.streamErrorCode':
+                result = 'the unsigned peer application error code'
+            elif key == 'H3Header.nameAsString':
+                result = 'the UTF-8 decoded header name'
+            elif key == 'H3Header.valueAsString':
+                result = 'the UTF-8 decoded header value'
             elif member == 'fromCode':
                 result = 'the corresponding enum value'
             elif member == 'code':

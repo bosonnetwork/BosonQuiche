@@ -54,7 +54,7 @@ public final class H3Exception extends RuntimeException {
     /**
      * Returns the mapped upstream error enum.
      *
-     * @return the count or limit described above
+     * @return the mapped upstream error enum
      */
     public H3Error error() {
         return H3Error.fromCode(code);

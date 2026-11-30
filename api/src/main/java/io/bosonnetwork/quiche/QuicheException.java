@@ -51,7 +51,7 @@ public final class QuicheException extends RuntimeException {
     /**
      * Returns the mapped upstream error enum.
      *
-     * @return the count or limit described above
+     * @return the mapped upstream error enum
      */
     public QuicheError error() {
         return error;
@@ -61,7 +61,7 @@ public final class QuicheException extends RuntimeException {
      * Returns the unsigned peer application error code, meaningful for STREAM_RESET and
      * STREAM_STOPPED.
      *
-     * @return the count or limit described above
+     * @return the unsigned peer application error code
      */
     public long streamErrorCode() {
         return streamErrorCode;

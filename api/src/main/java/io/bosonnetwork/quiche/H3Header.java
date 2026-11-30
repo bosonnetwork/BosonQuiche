@@ -81,7 +81,7 @@ public final class H3Header {
     /**
      * Decodes the header name as UTF-8.
      *
-     * @return the count or limit described above
+     * @return the UTF-8 decoded header name
      */
     public String nameAsString() {
         return new String(name, StandardCharsets.UTF_8);
@@ -90,7 +90,7 @@ public final class H3Header {
     /**
      * Decodes the header value as UTF-8.
      *
-     * @return the count or limit described above
+     * @return the UTF-8 decoded header value
      */
     public String valueAsString() {
         return new String(value, StandardCharsets.UTF_8);

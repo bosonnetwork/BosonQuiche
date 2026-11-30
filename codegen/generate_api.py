@@ -229,6 +229,7 @@ public final class Config extends NativeResource {
     }
 
     public Config setApplicationProtos(String... protocols) {
+        Objects.requireNonNull(protocols, "protocols");
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         for (String protocol : protocols) {
             byte[] value = Objects.requireNonNull(protocol, "protocol").getBytes(StandardCharsets.UTF_8);

@@ -81,9 +81,9 @@ public final class Quiche {
      * the destination connection-ID length for short-header packets. The result copies connection
      * IDs and tokens. Malformed input throws QuicheException.
      *
-     * @param packet the direct packet buffer range; receive requires writable memory
+     * @param packet the direct packet buffer range (not consumed)
      * @param dcidLength the destination ID length for short-header packets, in 0..20
-     * @return the count or limit described above
+     * @return the parsed packet-header snapshot
      */
     public static PacketHeader headerInfo(ByteBuffer packet, int dcidLength) {
         Checks.buffer(packet, false);

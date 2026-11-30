@@ -48,6 +48,12 @@ typedef struct {
     size_t count;
     size_t capacity;
 } header_collection;
+/*
+ * In pinned quiche 0.30.1, quiche_h3_event_for_each_header yields pointers into
+ * bytes owned by the event, which remain valid until quiche_h3_event_free(event).
+ * Keep the event alive until Java conversion finishes to avoid extra per-header
+ * C heap copies. Re-verify this lifetime invariant on upstream quiche bumps.
+ */
 static int collect_header(uint8_t *name, size_t name_len, uint8_t *value, size_t value_len, void *arg) {
     header_collection *collection = arg;
     if (!reserve(collection->env, (void **) &collection->headers, &collection->capacity, collection->count, sizeof(quiche_h3_header))) return QUICHE_H3_ERR_INTERNAL_ERROR;

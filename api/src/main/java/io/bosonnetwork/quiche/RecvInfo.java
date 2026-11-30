@@ -44,8 +44,8 @@ public final class RecvInfo {
     /**
      * Creates resolved source/destination metadata for a received datagram.
      *
-     * @param from the resolved source address, or null for automatic send-path selection
-     * @param to the resolved destination address, or null for automatic send-path selection
+     * @param from the resolved remote source address
+     * @param to the resolved local destination address
      */
     public RecvInfo(InetSocketAddress from, InetSocketAddress to) {
         this.from = Checks.address(from);

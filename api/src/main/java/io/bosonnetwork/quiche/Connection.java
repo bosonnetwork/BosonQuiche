@@ -465,7 +465,6 @@ public final class Connection extends NativeResource {
      * <p>
      * Note that this value can change during the lifetime of the connection, but should remain
      * stable across consecutive calls to <code>send()</code>.
-     * struct.Config.html#method.set_max_send_udp_payload_size
      *
      * @return the count or limit described above
      * @see <a href="https://docs.rs/quiche/0.30.1/quiche/struct.Connection.html#method.max_send_udp_payload_size">
@@ -942,6 +941,8 @@ public final class Connection extends NativeResource {
      *         quiche 0.30.1 upstream API</a>
      */
     public boolean setKeylogPath(String path) {
+        Objects.requireNonNull(path, "path");
+
         synchronized (lock) {
             return Native.connText(pointer(), 0, Native.utf8(path), null, null);
         }
@@ -960,6 +961,10 @@ public final class Connection extends NativeResource {
      *         quiche 0.30.1 upstream API</a>
      */
     public boolean setQlogPath(String path, String title, String description) {
+        Objects.requireNonNull(path, "path");
+        Objects.requireNonNull(title, "title");
+        Objects.requireNonNull(description, "description");
+
         synchronized (lock) {
             return Native.connText(pointer(), 1, Native.utf8(path), Native.utf8(title), Native.utf8(description));
         }
@@ -1328,8 +1333,8 @@ public final class Connection extends NativeResource {
      * Applications can, for example, use it in conjunction with segmentation offloading mechanisms
      * as the maximum limit for outgoing aggregates of multiple packets.
      * <p>
-     * If the (<code>local</code>, peer_addr`) 4-tuple relates to a non-existing path, this method
-     * returns 0.
+     * If the (<code>local</code>, <code>peer</code>) 4-tuple relates to a non-existing path, this
+     * method returns 0.
      *
      * @param local the resolved local path address
      * @param peer the resolved peer path address

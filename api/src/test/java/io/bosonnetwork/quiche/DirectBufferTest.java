@@ -78,6 +78,14 @@ class DirectBufferTest {
             out.clear();
             assertEquals((byte) 0x33, out.get(22));
             assertEquals((byte) 0x33, out.get(23 + payload.length));
+
+            // Zero-capacity direct buffers must remain valid for 0-length FIN writes.
+            assertEquals(0, pair.client.streamSend(4, ByteBuffer.allocateDirect(0), true));
+            pair.pump();
+            StreamResult emptyFin = pair.server.streamRecv(4, out.clear());
+            assertNotNull(emptyFin);
+            assertEquals(0, emptyFin.bytes);
+            assertTrue(emptyFin.fin);
         }
     }
 }

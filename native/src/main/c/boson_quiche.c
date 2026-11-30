@@ -122,10 +122,17 @@ static byte_slice copy_bytes(JNIEnv *env, jbyteArray input) {
     return result;
 }
 
+static uint8_t empty_direct_buffer[1];
+
 static uint8_t *buffer(JNIEnv *env, jobject input, jint offset, jint length) {
+    if (!input) { invalid(env, "Null direct buffer"); return NULL; }
     jlong capacity = (*env)->GetDirectBufferCapacity(env, input);
     void *address = (*env)->GetDirectBufferAddress(env, input);
-    if (capacity < 0 || !address || offset < 0 || length < 0 || offset > capacity || length > capacity - offset) {
+    if (capacity < 0 || offset < 0 || length < 0 || offset > capacity || length > capacity - offset) {
+        invalid(env, "Invalid direct buffer range"); return NULL;
+    }
+    if (!address) {
+        if (capacity == 0 && offset == 0 && length == 0) return empty_direct_buffer;
         invalid(env, "Invalid direct buffer range"); return NULL;
     }
     return ((uint8_t *) address) + offset;
@@ -262,8 +269,9 @@ JNIEXPORT void JNICALL JN(configDgram)(JNIEnv *env, jclass cls, jlong handle, jb
 
 JNIEXPORT jobject JNICALL JN(headerInfo)(JNIEnv *env, jclass cls, jobject data, jint offset, jint length, jint dcid_length) {
     uint8_t *input = buffer(env, data, offset, length); if (!input) return NULL;
-    uint8_t scid[20], dcid[20], type; uint32_t version;
-    size_t scid_length = 20, dcid_len = 20, token_length = (size_t) length;
+    if (dcid_length < 0 || dcid_length > QUICHE_MAX_CONN_ID_LEN) { invalid(env, "Invalid DCID length"); return NULL; }
+    uint8_t scid[QUICHE_MAX_CONN_ID_LEN], dcid[QUICHE_MAX_CONN_ID_LEN], type; uint32_t version;
+    size_t scid_length = QUICHE_MAX_CONN_ID_LEN, dcid_len = QUICHE_MAX_CONN_ID_LEN, token_length = (size_t) length;
     uint8_t *token = malloc(token_length ? token_length : 1); if (!token) { oom(env); return NULL; }
     int result = quiche_header_info(input, (size_t) length, (size_t) dcid_length, &version, &type,
                                    scid, &scid_length, dcid, &dcid_len, token, &token_length);
@@ -341,8 +349,16 @@ JNIEXPORT jobject JNICALL JN(send)(JNIEnv *env, jclass cls, jlong handle, jobjec
     if (info.at.tv_sec != 0 || info.at.tv_nsec != 0) {
         struct timespec now;
         if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
-            delay = ((jlong) info.at.tv_sec - (jlong) now.tv_sec) * 1000000000LL + info.at.tv_nsec - now.tv_nsec;
-            if (delay < 0) delay = 0;
+            int64_t sec = (int64_t) info.at.tv_sec - (int64_t) now.tv_sec;
+            int64_t nsec = (int64_t) info.at.tv_nsec - (int64_t) now.tv_nsec;
+            if (sec > (INT64_MAX - 1000000000LL) / 1000000000LL) {
+                delay = INT64_MAX;
+            } else if (sec < 0 || (sec == 0 && nsec <= 0)) {
+                delay = 0;
+            } else {
+                delay = (jlong) (sec * 1000000000LL + nsec);
+                if (delay < 0) delay = 0;
+            }
         }
     }
 #endif
@@ -531,14 +547,14 @@ JNIEXPORT void JNICALL JN(purgeDatagrams)(JNIEnv *env, jclass cls, jlong handle,
     current_purge = previous;
 }
 
-typedef struct { uint8_t id[20]; size_t length; } copied_cid;
+typedef struct { uint8_t id[QUICHE_MAX_CONN_ID_LEN]; size_t length; } copied_cid;
 
 JNIEXPORT jobjectArray JNICALL JN(connectionIds)(JNIEnv *env, jclass cls, jlong handle, jboolean retired) {
     quiche_connection_id_iter *iter = retired ? quiche_conn_retired_scid_iter(PTR(quiche_conn, handle)) : quiche_conn_source_ids(PTR(quiche_conn, handle));
     if (!iter) { oom(env); return NULL; }
     copied_cid *data = NULL; size_t count = 0, capacity = 0; const uint8_t *id; size_t length;
     while (quiche_connection_id_iter_next(iter, &id, &length)) {
-        if (length > 20) { invalid(env, "Invalid native connection ID"); break; }
+        if (length > QUICHE_MAX_CONN_ID_LEN) { invalid(env, "Invalid native connection ID"); break; }
         if (!reserve(env, (void **) &data, &capacity, count, sizeof(*data))) break;
         memcpy(data[count].id, id, length); data[count++].length = length;
     }
@@ -559,7 +575,7 @@ JNIEXPORT jlong JNICALL JN(newScid)(JNIEnv *env, jclass cls, jlong handle, jbyte
     byte_slice id = copy_bytes(env, input), token = copy_bytes(env, reset_token); uint64_t sequence = 0;
     int result = -1;
     if (id.data && token.data) {
-        if (token.length != 16 || id.length > 20) invalid(env, "Invalid CID or reset token length");
+        if (token.length != 16 || id.length > QUICHE_MAX_CONN_ID_LEN) invalid(env, "Invalid CID or reset token length");
         else result = quiche_conn_new_scid(PTR(quiche_conn, handle), id.data, id.length, token.data, retire, &sequence);
     }
     free(id.data); free(token.data); check(env, result); return (jlong) sequence;
@@ -567,6 +583,7 @@ JNIEXPORT jlong JNICALL JN(newScid)(JNIEnv *env, jclass cls, jlong handle, jbyte
 
 JNIEXPORT jlong JNICALL JN(pathAction)(JNIEnv *env, jclass cls, jlong handle, jint option, jbyteArray local, jbyteArray peer) {
     struct sockaddr_storage source, destination; socklen_t source_len, destination_len = 0;
+    if (option != 1 && !peer) { invalid(env, "Missing peer socket address"); return -1; }
     if (!address(env, local, &source, &source_len) || (peer && !address(env, peer, &destination, &destination_len))) return -1;
     quiche_conn *conn = PTR(quiche_conn, handle); uint64_t sequence = 0; int result = 0;
     switch (option) {
@@ -637,9 +654,10 @@ JNIEXPORT jobjectArray JNICALL JN(paths)(JNIEnv *env, jclass cls, jlong handle, 
 
 JNIEXPORT jint JNICALL JN(putVarint)(JNIEnv *env, jclass cls, jobject output, jint offset, jint length, jlong value) {
     uint8_t *data = buffer(env, output, offset, length); if (!data) return -1;
-    int result = quiche_put_varint(data, (size_t) length, (uint64_t) value);
+    uint64_t encoded = (uint64_t) value;
+    int result = quiche_put_varint(data, (size_t) length, encoded);
     if (check(env, result) < 0) return -1;
-    return value < 64 ? 1 : value < 16384 ? 2 : value < 1073741824LL ? 4 : 8;
+    return encoded < 64ULL ? 1 : encoded < 16384ULL ? 2 : encoded < 1073741824ULL ? 4 : 8;
 }
 
 JNIEXPORT jlongArray JNICALL JN(getVarint)(JNIEnv *env, jclass cls, jobject input, jint offset, jint length) {
