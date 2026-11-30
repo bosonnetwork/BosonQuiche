@@ -18,8 +18,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# Minor versions float within the major release; glibc stays at 2.28.
-FROM almalinux:8
+# Pin to AlmaLinux 8.10 to match the documented glibc 2.28 builder baseline.
+FROM almalinux:8.10
 
 ARG TARGETARCH
 RUN dnf install -y \

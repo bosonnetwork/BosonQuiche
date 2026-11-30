@@ -24,6 +24,8 @@ package io.bosonnetwork.quiche;
 
 import java.io.File;
 import java.io.InputStream;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -79,16 +81,95 @@ class NativeLoaderTest {
     }
 
     @Test
-    void desktopResourceIsExtractedToAnIsolatedDirectory() {
+    void desktopResourceIsExtractedToAnIsolatedDirectory() throws Exception {
         String platform = NativeLoader.classifier(System.getProperty("os.name"), System.getProperty("os.arch"),
                 System.getProperty("java.vm.name"), System.getProperty("java.runtime.name"));
-        RecordingLinker linker = new RecordingLinker();
-        NativeLoader.loadLibrary(null, platform, linker);
-        assertEquals(1, linker.calls.size());
-        Path library = Path.of(linker.calls.get(0).substring("path:".length()));
-        assertTrue(Files.isRegularFile(library));
-        assertEquals(System.mapLibraryName("boson_quiche"), library.getFileName().toString());
-        assertTrue(library.getParent().getFileName().toString().startsWith("boson-quiche-"));
+        Path tmpRoot = Files.createTempDirectory("boson-quiche-cache-test-");
+        String previous = System.getProperty("boson.quiche.tmpdir");
+        System.setProperty("boson.quiche.tmpdir", tmpRoot.toString());
+        try {
+            RecordingLinker linker = new RecordingLinker();
+            NativeLoader.loadLibrary(null, platform, linker);
+            NativeLoader.loadLibrary(null, platform, linker);
+            assertEquals(2, linker.calls.size());
+            assertEquals(linker.calls.get(0), linker.calls.get(1),
+                    "Repeated loads must reuse the same content-addressed cached library");
+            Path library = Path.of(linker.calls.get(0).substring("path:".length()));
+            assertTrue(Files.isRegularFile(library));
+            assertEquals(System.mapLibraryName("boson_quiche"), library.getFileName().toString());
+            assertTrue(library.startsWith(tmpRoot));
+            assertTrue(library.getParent().getFileName().toString().startsWith(platform + "-"));
+            assertTrue(library.getParent().getParent().getFileName().toString().startsWith("boson-quiche-cache-"));
+
+            // Corrupting the cached binary must be detected and repaired before loading.
+            byte[] valid = Files.readAllBytes(library);
+            Files.write(library, new byte[]{1, 2, 3, 4});
+            RecordingLinker repair = new RecordingLinker();
+            NativeLoader.loadLibrary(null, platform, repair);
+            assertEquals(1, repair.calls.size());
+            Path repaired = Path.of(repair.calls.get(0).substring("path:".length()));
+            assertArrayEquals(valid, Files.readAllBytes(repaired));
+
+            // On POSIX, a non-private (e.g. group/world-readable) cache root must be rejected
+            // in favor of an isolated private temp directory.
+            if (java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+                Path cacheRoot = library.getParent().getParent();
+                Files.setPosixFilePermissions(cacheRoot,
+                        java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+                RecordingLinker fallback = new RecordingLinker();
+                NativeLoader.loadLibrary(null, platform, fallback);
+                assertEquals(1, fallback.calls.size());
+                Path fallbackPath = Path.of(fallback.calls.get(0).substring("path:".length()));
+                assertFalse(fallbackPath.startsWith(tmpRoot),
+                        "Non-private cache root must fall back to a private temp directory");
+                Files.setPosixFilePermissions(cacheRoot,
+                        java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+            }
+
+            // A second classloader in the same JVM must fall back to an isolated copy
+            // when the cached path is already loaded in another classloader.
+            String expectedVersion = Quiche.version();
+            String[] entries = System.getProperty("java.class.path").split(java.util.regex.Pattern.quote(File.pathSeparator));
+            URL[] urls = new URL[entries.length];
+            for (int i = 0; i < entries.length; i++)
+                urls[i] = Path.of(entries[i]).toUri().toURL();
+            try (URLClassLoader first = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader());
+                    URLClassLoader second = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader())) {
+                Object v1 = Class.forName("io.bosonnetwork.quiche.Quiche", true, first)
+                        .getMethod("version").invoke(null);
+                Object v2 = Class.forName("io.bosonnetwork.quiche.Quiche", true, second)
+                        .getMethod("version").invoke(null);
+                assertEquals(expectedVersion, v1);
+                assertEquals(expectedVersion, v2);
+            }
+
+            // Unrelated UnsatisfiedLinkError failures must not be masked by fallback.
+            assertThrows(UnsatisfiedLinkError.class, () -> NativeLoader.loadLibrary(null, platform,
+                    new NativeLoader.Linker() {
+                        @Override
+                        public void load(String path) {
+                            throw new UnsatisfiedLinkError("corrupt binary");
+                        }
+
+                        @Override
+                        public void loadLibrary(String name) {
+                            throw new AssertionError("unexpected loadLibrary");
+                        }
+                    }));
+        } finally {
+            if (previous == null)
+                System.clearProperty("boson.quiche.tmpdir");
+            else
+                System.setProperty("boson.quiche.tmpdir", previous);
+            try (var walk = Files.walk(tmpRoot)) {
+                walk.sorted((a, b) -> b.compareTo(a)).forEach(path -> {
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (Exception ignored) {
+                    }
+                });
+            }
+        }
     }
 
     @ParameterizedTest

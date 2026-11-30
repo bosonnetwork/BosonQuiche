@@ -94,8 +94,45 @@ def target_id(value):
     return result
 
 
+def host_arch():
+    arch = platform.machine().lower()
+    arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(arch, arch)
+    if arch not in ('amd64', 'arm64'):
+        raise ValueError('Unsupported host architecture: ' + platform.machine())
+    return arch
+
+
 def host_target():
     return target_id(platform.system() + '-' + platform.machine())
+
+
+def windows_image(pins):
+    return pins['windows_image_prefix'] + host_arch()
+
+
+def check_windows_imports(imports, target):
+    """Ensure Windows DLLs link the CRT statically and do not pull dynamic runtime DLLs."""
+    normalized = sorted({name.lower() for name in imports})
+    if 'kernel32.dll' not in normalized:
+        raise ValueError('Windows DLL import table is missing kernel32.dll: ' + target)
+    forbidden = (
+        'vcruntime',
+        'msvcp',
+        'msvcr',
+        'ucrtbase',
+        'concrt',
+        'mfc',
+        'vcomp',
+        'api-ms-win-crt-',
+        'libssl',
+        'libcrypto',
+        'quiche',
+    )
+    bad = [name for name in normalized if name.startswith(forbidden)]
+    if bad:
+        raise ValueError('Windows DLL imports forbidden dynamic runtime libraries ('
+                         + ', '.join(bad) + '): ' + target)
+    return normalized
 
 
 def docker_cache_volume(target, image_arch):

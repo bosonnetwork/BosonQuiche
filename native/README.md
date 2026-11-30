@@ -127,7 +127,7 @@ binding version and ABI, native hash and test count. `build_all.py` turns that
 | `macos-arm64` | host, Apple Silicon | Xcode tools, CMake, Rust with `llvm-tools` |
 | `android-arm64` | host | The same plus an NDK at or above `toolchains.json` |
 | `linux-amd64`, `linux-arm64` | the matching Linux host, or `boson-quiche-toolchain:linux-<arch>` | A direct Linux build needs gcc and the platform libraries. Docker is used on macOS and when `--linux-docker` is set |
-| `windows-amd64`, `windows-arm64` | `boson-quiche-toolchain:windows-arm64` on macOS | Docker engine and the image; the Windows SDK and CRT are prepared inside the container volume |
+| `windows-amd64`, `windows-arm64` | `boson-quiche-toolchain:windows-<host-arch>` on macOS or Linux | Docker engine and the image matching the host architecture (`windows-arm64` on Apple Silicon / Linux arm64, `windows-amd64` on Linux amd64); the Windows SDK and CRT are prepared inside the container volume |
 
 A container receives exactly five mounts: the extracted source (read-only), the
 output directory (read-write), `native/` (read-only), `LICENSE` (read-only, the

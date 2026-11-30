@@ -250,6 +250,62 @@ def check_binary_baseline(binary, target):
             minimums and max(minimums) <= 0x000B0000,
             'Native library exceeds the macOS 11 baseline',
         )
+    elif target.startswith('windows-'):
+        require(len(data) >= 64 and data[:2] == b'MZ', 'Invalid PE binary: ' + target)
+        pe = struct.unpack_from('<I', data, 60)[0]
+        require(
+            pe + 24 <= len(data) and data[pe : pe + 4] == b'PE\0\0',
+            'Invalid PE header: ' + target,
+        )
+        machine, section_count = struct.unpack_from('<HH', data, pe + 4)
+        expected_machine = 0x8664 if target == 'windows-amd64' else 0xAA64
+        require(machine == expected_machine, 'Unexpected PE machine: ' + target)
+        opt_size = struct.unpack_from('<H', data, pe + 20)[0]
+        opt = pe + 24
+        require(opt_size >= 128 and opt + opt_size <= len(data), 'Truncated PE optional header: ' + target)
+        require(struct.unpack_from('<H', data, opt)[0] == 0x020B, 'Expected PE32+ binary: ' + target)
+        os_major, os_minor = struct.unpack_from('<HH', data, opt + 40)
+        sub_major, sub_minor = struct.unpack_from('<HH', data, opt + 48)
+        require(
+            (os_major, os_minor) <= (10, 0) and (sub_major, sub_minor) <= (10, 0),
+            'Windows binary exceeds the Windows 10 baseline: ' + target,
+        )
+        rva_count = struct.unpack_from('<I', data, opt + 108)[0]
+        require(rva_count >= 2, 'PE binary is missing import directory: ' + target)
+        import_rva, import_size = struct.unpack_from('<II', data, opt + 120)
+        require(import_rva > 0 and import_size >= 20, 'PE binary has no imports: ' + target)
+        sec_base = opt + opt_size
+        require(
+            sec_base + section_count * 40 <= len(data),
+            'Truncated PE section table: ' + target,
+        )
+        sections = [
+            struct.unpack_from('<IIII', data, sec_base + i * 40 + 8)
+            for i in range(section_count)
+        ]
+
+        def rva_to_offset(rva):
+            for vsize, vaddr, raw_size, raw_ptr in sections:
+                span = max(vsize, raw_size)
+                if vaddr <= rva < vaddr + span and (rva - vaddr) < raw_size:
+                    return raw_ptr + (rva - vaddr)
+            return None
+
+        table = rva_to_offset(import_rva)
+        require(table is not None, 'Unmapped PE import directory: ' + target)
+        imports = []
+        cursor = table
+        while cursor + 20 <= len(data):
+            ilt, ts, fwd, name_rva, iat = struct.unpack_from('<IIIII', data, cursor)
+            if ilt == 0 and ts == 0 and fwd == 0 and name_rva == 0 and iat == 0:
+                break
+            name_off = rva_to_offset(name_rva)
+            require(name_off is not None, 'Unmapped PE import DLL name: ' + target)
+            end = data.find(b'\0', name_off)
+            require(end > name_off, 'Unterminated PE import DLL name: ' + target)
+            imports.append(data[name_off:end].decode('ascii'))
+            cursor += 20
+        config.check_windows_imports(imports, target)
 
 
 def validate_natives(selected=None):

@@ -190,6 +190,152 @@ jobs:
           path: .build/validation
           if-no-files-found: ignore
 
+  windows-build:
+    name: Windows amd64/arm64 (cross-build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+
+      - name: Build the pinned Windows cross-builder image
+        run: |
+          docker buildx build --platform linux/amd64 \
+              -f native/docker/Dockerfile.windows \
+              -t boson-quiche-toolchain:windows-amd64 --load native/docker
+
+      - name: Cross-build Windows amd64 and arm64 JNI libraries and fixtures
+        run: |
+          set -eu
+          python3 native/scripts/build_native.py --target windows-amd64 --test-natives
+          python3 native/scripts/build_native.py --target windows-arm64 --test-natives
+          python3 -c 'import sys; sys.path.insert(0, "scripts"); import release_support; release_support.validate_natives(selected=["windows-amd64", "windows-arm64"])'
+
+      - name: Stage Windows runtime payloads
+        run: |
+          set -eu
+          for spec in windows-amd64:windows-x86_64 windows-arm64:windows-aarch64; do
+            target="${spec%%:*}"
+            classifier="${spec##*:}"
+            dest=".build/ci-windows/$target"
+            mkdir -p "$dest/native/$classifier" "$dest/test-libraries"
+            cp -R ".build/staged/$target/jni/." "$dest/native/$classifier/"
+            identity=$(python3 -c "import json; print(json.load(open('.build/staged/$target/jni/build.json'))['input_identity'])")
+            cp -R ".build/native/$target/$identity/install/test-libraries/." "$dest/test-libraries/"
+          done
+
+      - name: Upload Windows amd64 payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-amd64-natives
+          path: .build/ci-windows/windows-amd64
+          if-no-files-found: error
+
+      - name: Upload Windows arm64 payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-arm64-natives
+          path: .build/ci-windows/windows-arm64
+          if-no-files-found: error
+
+  windows-amd64:
+    name: Windows amd64 (JNI runtime verification)
+    needs: windows-build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (x64)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          architecture: x64
+
+      - name: Download Windows amd64 payload
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-amd64-natives
+          path: .build/ci-windows/windows-amd64
+
+      - name: Compile Java API and test suite
+        run: mvn -pl api process-test-classes
+
+      - name: Run JNI and loader suite with CheckJNI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $deps = (Get-Content -Raw api/target/test-classpath.txt).Trim()
+          $cp = "api/target/classes;api/target/test-classes;.build/ci-windows/windows-amd64;$deps"
+          & java -Xcheck:jni "-Dboson.quiche.test.libraries=$PWD/.build/ci-windows/windows-amd64/test-libraries" `
+              -cp $cp io.bosonnetwork.quiche.NativeSuite --report .build/ci-windows/windows-amd64/result.xml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows amd64 runtime report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-amd64-report
+          path: .build/ci-windows/windows-amd64/result.xml
+          if-no-files-found: ignore
+
+  windows-arm64:
+    name: Windows arm64 (JNI runtime verification)
+    needs: windows-build
+    # Requires GitHub's arm64 Windows hosted runner.
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (arm64)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          architecture: arm64
+
+      - name: Download Windows arm64 payload
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-arm64-natives
+          path: .build/ci-windows/windows-arm64
+
+      - name: Compile Java API and test suite
+        run: mvn -pl api process-test-classes
+
+      - name: Run JNI and loader suite with CheckJNI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $deps = (Get-Content -Raw api/target/test-classpath.txt).Trim()
+          $cp = "api/target/classes;api/target/test-classes;.build/ci-windows/windows-arm64;$deps"
+          & java -Xcheck:jni "-Dboson.quiche.test.libraries=$PWD/.build/ci-windows/windows-arm64/test-libraries" `
+              -cp $cp io.bosonnetwork.quiche.NativeSuite --report .build/ci-windows/windows-arm64/result.xml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows arm64 runtime report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-arm64-report
+          path: .build/ci-windows/windows-arm64/result.xml
+          if-no-files-found: ignore
+
   # Android arm64 qualification needs an emulator with a KVM-enabled runner and a
   # third-party emulator action. It stays manual until that is reviewed; the AAR
   # build itself is covered by the macOS job above.

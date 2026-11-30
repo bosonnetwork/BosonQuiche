@@ -54,8 +54,15 @@ and obtains Java classes from its API dependency. Consumer builds require no
 Rust, NDK or CMake. Artifact availability depends on the configured Maven
 repository; these coordinates also work with a local file repository.
 
-Desktop native libraries are extracted from `native/<classifier>/` into a
-private temporary directory. An explicit library can be selected with
+Desktop native libraries are extracted from `native/<classifier>/` into an
+account-owned, private content-addressed cache directory (`%LOCALAPPDATA%` on
+Windows, `$XDG_CACHE_HOME` / `~/.cache` on Linux, or `java.io.tmpdir`,
+overridable with `-Dboson.quiche.tmpdir=/path/to/cache`) and verified by
+owner/ACL checks and SHA-256 before loading. Repeated JVM runs reuse the same
+file without leaking temp DLLs on Windows; if account-exclusive ownership cannot
+be established or another classloader in the same JVM already loaded the cached
+path, the loader falls back to a private temporary directory. An explicit
+library can be selected with
 `-Dboson.quiche.library=/absolute/path/to/libboson_quiche.dylib` (or `.so` or
 `.dll`). Android uses `System.loadLibrary("boson_quiche")`. The loader checks
 the internal binding ABI, exact binding version and upstream version before
@@ -321,8 +328,9 @@ build; `--mode cross-build` adds the Docker images, the NDK and the Rust cross
 targets.
 Docker recipes use readable base-image tags and versioned native compilers/tools.
 The Linux images use `almalinux:8.10` to preserve glibc 2.28 compatibility.
-The Windows image uses `ubuntu:24.04`, runs Linux
-ARM64 and cross-compiles both MSVC targets with LLVM 20 and cargo-xwin 0.23.1.
+The Windows image uses `ubuntu:24.04`, runs on Linux ARM64 or AMD64 (matching
+the host architecture on macOS or Linux) and cross-compiles both MSVC targets
+with LLVM 20 and cargo-xwin 0.23.1.
 [native/toolchains.json](native/toolchains.json) holds the minimum versions a
 build accepts and the Windows SDK/CRT selectors used inside the container
 images; the Android NDK is taken from the host, so only its minimum revision is
@@ -345,6 +353,7 @@ be selected with `--source /absolute/path/to/quiche`. Create the build images,
 add the Rust pieces the cross builds need, and check what is still missing:
 
 ```sh
+# Use --platform linux/amd64 and tag :windows-amd64 on an amd64 Linux host.
 docker buildx build --platform linux/arm64 -f native/docker/Dockerfile.windows \
     -t boson-quiche-toolchain:windows-arm64 --load native/docker
 docker buildx build --platform linux/arm64 -f native/docker/Dockerfile.linux \

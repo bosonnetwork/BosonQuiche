@@ -204,10 +204,11 @@ def image_row(image, pins):
     label = 'image ' + image.rsplit(':', 1)[1]
     if identity:
         return row(label, identity.replace('sha256:', '')[:12], 'built', True)
-    if image == pins['windows_image']:
-        recipe = 'docker buildx build --platform linux/arm64 -f native/docker/Dockerfile.windows'
+    architecture = image.rsplit('-', 1)[1]
+    if image.startswith(pins['windows_image_prefix']):
+        recipe = ('docker buildx build --platform linux/' + architecture
+                  + ' -f native/docker/Dockerfile.windows')
     else:
-        architecture = image.rsplit('-', 1)[1]
         recipe = ('docker buildx build --platform linux/' + architecture
                   + ' -f native/docker/Dockerfile.linux')
     return row(label, 'not built', 'built', False,
@@ -229,7 +230,7 @@ def rows_for(mode, pins):
     if mode == 'cross-build':
         rows += [llvm_tools_row(), android_target_row(), docker_row(), ndk_row(pins)]
         rows += [image_row(image, pins) for image in
-                 (pins['windows_image'],
+                 (config.windows_image(pins),
                   pins['linux_image_prefix'] + 'arm64',
                   pins['linux_image_prefix'] + 'amd64')]
     return rows

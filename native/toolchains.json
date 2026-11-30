@@ -2,7 +2,7 @@
   "schema": 1,
   "rust_minimum": "1.88.0",
   "cmake_minimum": "3.22",
-  "windows_image": "boson-quiche-toolchain:windows-arm64",
+  "windows_image_prefix": "boson-quiche-toolchain:windows-",
   "linux_image_prefix": "boson-quiche-toolchain:linux-",
   "windows_sdk": "10.0.26100",
   "windows_crt_component": "14.44.17.14",

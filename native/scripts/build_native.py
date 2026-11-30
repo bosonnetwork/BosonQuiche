@@ -47,7 +47,7 @@ def execute(*command, env=None, cwd=None):
 
 def docker_image(target, pins):
     """Return the builder image and its identity, or stop with a clear message."""
-    image = (pins['windows_image'] if target.startswith('windows-')
+    image = (config.windows_image(pins) if target.startswith('windows-')
              else pins['linux_image_prefix'] + target.split('-')[1])
     try:
         return image, json.loads(output('docker', 'image', 'inspect', image))[0]
@@ -66,14 +66,14 @@ def toolchain_identity(target, pins, linux_docker=False):
     """Resolve the actual builder before selecting a cache directory."""
     system = platform.system()
     use_linux_builder = target.startswith('linux-') and (linux_docker or system != 'Linux')
-    use_windows_builder = target.startswith('windows-') and system != 'Linux'
+    use_windows_builder = target.startswith('windows-') and system in ('Darwin', 'Linux')
     if use_linux_builder or use_windows_builder:
         image, info = docker_image(target, pins)
         return {'image_id': info['Id'], 'image_arch': info['Architecture'],
                 'recipe_sha256': digest(ROOT / 'native/docker' / (
                     'Dockerfile.windows' if target.startswith('windows-') else 'Dockerfile.linux'))}
     if target.startswith('windows-'):
-        raise ValueError('Windows targets require the pinned Docker builder on macOS')
+        raise ValueError('Windows cross-builds require the pinned Docker builder on macOS or Linux')
     if target.startswith('linux-') and config.host_target() != target:
         raise ValueError('Linux builds require a matching host architecture')
     result = {'rustc': output('rustc', '-vV').strip(),
@@ -171,6 +171,7 @@ def llvm_tools():
 
 def inspect_binary(binary, target, work):
     tools = llvm_tools()
+    dll_imports = None
     if target == 'macos-arm64':
         headers = output('lipo', '-info', str(binary))
         if 'architecture: arm64' not in headers:
@@ -190,6 +191,10 @@ def inspect_binary(binary, target, work):
                          *([] if windows else ['--dynamic']), str(binary)) if not windows else headers
         names = (re.findall(r'^\s*Name: (\w+)\s*$', output(str(tools / 'llvm-readobj'), '--coff-exports', str(binary)), re.M)
                  if windows else re.findall(r'\b([A-Za-z0-9_]+)\s*$', exports, re.M))
+        if windows:
+            raw_imports = output(str(tools / 'llvm-readobj'), '--coff-imports', str(binary))
+            dll_imports = config.check_windows_imports(
+                re.findall(r'^\s*Name: ([^\s]+\.dll)\s*$', raw_imports, re.M | re.I), target)
         dependencies = headers
     declarations = (ROOT / 'api/src/main/java/io/bosonnetwork/quiche/Native.java').read_text()
     expected = {'JNI_OnLoad', 'JNI_OnUnload'} | {
@@ -199,7 +204,10 @@ def inspect_binary(binary, target, work):
         raise ValueError('JNI exports differ: missing=' + repr(sorted(expected - set(names))) +
                          ', unexpected=' + repr(sorted(set(names) - expected)))
     (work / 'binary-inspection.txt').write_text(headers + '\n' + exports + '\n' + dependencies)
-    return {'machines': machines, 'jni_exports': sorted(set(names)), 'runtime_tested': False}
+    result = {'machines': machines, 'jni_exports': sorted(set(names)), 'runtime_tested': False}
+    if dll_imports is not None:
+        result['dll_imports'] = dll_imports
+    return result
 
 
 def preset_for(target):
