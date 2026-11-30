@@ -15,6 +15,7 @@
         <!-- Maven drives CMake; CMake decides what native code is built. -->
         <native.skip>false</native.skip>
         <native.skipIfEmpty>true</native.skipIfEmpty>
+        <native.library>libboson_quiche.so</native.library>
     </properties>
     <build>
         <plugins>
@@ -87,6 +88,29 @@
                                 <argument>--prefix</argument>
                                 <argument>${project.build.directory}/native-install</argument>
                             </arguments>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>require-host-native-library</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <requireFilesExist>
+                                    <message>Host JNI library is missing. Run Maven with native compilation enabled.</message>
+                                    <files>
+                                        <file>${project.build.directory}/native-install/native/${native.classifier}/${native.library}</file>
+                                    </files>
+                                </requireFilesExist>
+                            </rules>
                         </configuration>
                     </execution>
                 </executions>
@@ -247,6 +271,7 @@
             <properties>
                 <native.preset>host-macos-arm64</native.preset>
                 <native.classifier>macos-aarch64</native.classifier>
+                <native.library>libboson_quiche.dylib</native.library>
             </properties>
         </profile>
         <profile>
@@ -290,6 +315,16 @@
             </properties>
             <build>
                 <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-enforcer-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>require-host-native-library</id>
+                                <phase>none</phase>
+                            </execution>
+                        </executions>
+                    </plugin>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-clean-plugin</artifactId>

@@ -62,9 +62,12 @@ def docker_image(target, pins):
                      ' --mode cross-build prints the docker buildx command that supplies it')
 
 
-def toolchain_identity(target, pins):
+def toolchain_identity(target, pins, linux_docker=False):
     """Resolve the actual builder before selecting a cache directory."""
-    if target.startswith(('linux-', 'windows-')) and platform.system() != 'Linux':
+    system = platform.system()
+    use_linux_builder = target.startswith('linux-') and (linux_docker or system != 'Linux')
+    use_windows_builder = target.startswith('windows-') and system != 'Linux'
+    if use_linux_builder or use_windows_builder:
         image, info = docker_image(target, pins)
         return {'image_id': info['Id'], 'image_arch': info['Architecture'],
                 'recipe_sha256': digest(ROOT / 'native/docker' / (
@@ -76,7 +79,7 @@ def toolchain_identity(target, pins):
     result = {'rustc': output('rustc', '-vV').strip(),
               'cmake': output('cmake', '--version').splitlines()[0]}
     if target in ('macos-arm64', 'android-arm64'):
-        if platform.system() != 'Darwin' or platform.machine() != 'arm64':
+        if system != 'Darwin' or platform.machine() != 'arm64':
             raise ValueError('macOS and Android builds require an Apple Silicon Mac')
         if target == 'macos-arm64':
             result.update(compiler=output('xcrun', 'clang', '--version').strip(),
@@ -278,11 +281,13 @@ def configure_build_install(target, source, work, inputs, pins, cache, stage, en
     installed = output('rustup', 'target', 'list', '--installed').split()
     if spec.rust not in installed:
         raise RuntimeError('Missing Rust target ' + spec.rust + "; run: rustup target add " + spec.rust)
-    execute(*command, env=env, cwd=ROOT / 'native')
-    build_command = ['cmake', '--build', str(build), '--parallel', '4']
-    if stage == 'archive':
-        build_command += ['--target', 'quiche_ffi']
-    execute(*build_command, env=env, cwd=ROOT / 'native')
+    # cargo-xwin already produced the Windows archive.
+    if stage == 'jni' or windows_sdk is None:
+        execute(*command, env=env, cwd=ROOT / 'native')
+        build_command = ['cmake', '--build', str(build), '--parallel', '4']
+        if stage == 'archive':
+            build_command += ['--target', 'quiche_ffi']
+        execute(*build_command, env=env, cwd=ROOT / 'native')
 
     archive = rust_archive_path(target, build)
     machines = toolchains.inspect_archive(archive, target, work, llvm_tools())
@@ -327,6 +332,9 @@ def install_notices(work):
     """Copy the committed dependency notices into the build tree."""
     source = ROOT / 'native/notices'
     index = json.loads((source / 'notices.json').read_text())
+    if index['cargo_lock_sha256'] != digest(ROOT / 'native/Cargo.lock'):
+        raise ValueError('Dependency notices are out of date for native/Cargo.lock; '
+                         'run python3 native/scripts/build_native.py --update-notices')
     destination = work / 'licenses'
     if destination.exists():
         shutil.rmtree(destination)
@@ -519,6 +527,8 @@ def main(argv=None):
     selection.add_argument('--target', type=config.target_id, choices=TARGETS)
     selection.add_argument('--all', action='store_true', help='Select all six targets.')
     parser.add_argument('--stage', choices=('archive', 'jni'), default='jni')
+    parser.add_argument('--linux-docker', action='store_true',
+                        help='Use the glibc 2.28 Docker builders for Linux targets, even on Linux.')
     parser.add_argument('--validate-only', action='store_true',
                         help='Validate the staged output instead of building it.')
     parser.add_argument('--update-lock', action='store_true')
@@ -554,7 +564,7 @@ def main(argv=None):
     revision = output('git', '-C', str(ROOT), 'rev-parse', 'HEAD').strip()
     for target in targets:
         with config.build_lock(ROOT / '.build/locks' / (target + '.lock')):
-            tools = toolchain_identity(target, pins)
+            tools = toolchain_identity(target, pins, args.linux_docker)
             if args.stage == 'jni':
                 tools['jni'] = target_jni_identity(target, pins, tools)
             inputs = build_inputs(target, source_hash, version, pins, tools)

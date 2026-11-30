@@ -163,6 +163,8 @@ def main():
         ]
         if not target.startswith('android-'):
             command.append('--test-natives')
+        if target.startswith('linux-'):
+            command.append('--linux-docker')
         if args.reuse:
             command.append('--validate-only')
         run(command, logs / (target + '-build.log'))

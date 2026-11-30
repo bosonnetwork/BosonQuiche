@@ -126,7 +126,7 @@ binding version and ABI, native hash and test count. `build_all.py` turns that
 | --- | --- | --- |
 | `macos-arm64` | host, Apple Silicon | Xcode tools, CMake, Rust with `llvm-tools` |
 | `android-arm64` | host | The same plus an NDK at or above `toolchains.json` |
-| `linux-amd64`, `linux-arm64` | the matching Linux host, or `boson-quiche-toolchain:linux-<arch>` on macOS | A Linux host needs gcc and the platform libraries; macOS needs Docker and the image |
+| `linux-amd64`, `linux-arm64` | the matching Linux host, or `boson-quiche-toolchain:linux-<arch>` | A direct Linux build needs gcc and the platform libraries. Docker is used on macOS and when `--linux-docker` is set |
 | `windows-amd64`, `windows-arm64` | `boson-quiche-toolchain:windows-arm64` on macOS | Docker engine and the image; the Windows SDK and CRT are prepared inside the container volume |
 
 A container receives exactly five mounts: the extracted source (read-only), the
@@ -154,6 +154,8 @@ python3 scripts/build_all.py --targets all                           # the relea
 `--validate-only` re-checks a staged target without compiling, which is what
 `build_all.py --reuse` uses. `--update-lock` and `--update-notices` are
 maintenance commands, run by hand after an upstream bump.
+`build_all.py` selects the Docker builders for Linux staging and runtime checks,
+including on Linux hosts. Local `mvn verify` uses the host toolchain.
 
 ## Caches and cleanup
 
