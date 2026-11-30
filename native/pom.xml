@@ -13,7 +13,7 @@
     <url>https://github.com/bosonnetwork/BosonQuiche</url>
     <properties>
         <!-- Maven drives CMake; CMake decides what native code is built. -->
-        <native.skip>false</native.skip>
+        <native.parallel>4</native.parallel>
         <native.skipIfEmpty>true</native.skipIfEmpty>
         <native.library>libboson_quiche.so</native.library>
     </properties>
@@ -47,7 +47,7 @@
                                 <argument>-DBOSON_BINDING_VERSION=${project.version}</argument>
                             </arguments>
                             <environmentVariables>
-                                <CMAKE_BUILD_PARALLEL_LEVEL>4</CMAKE_BUILD_PARALLEL_LEVEL>
+                                <CMAKE_BUILD_PARALLEL_LEVEL>${native.parallel}</CMAKE_BUILD_PARALLEL_LEVEL>
                             </environmentVariables>
                         </configuration>
                     </execution>
@@ -65,10 +65,10 @@
                                 <argument>--build</argument>
                                 <argument>${project.build.directory}/cmake</argument>
                                 <argument>--parallel</argument>
-                                <argument>4</argument>
+                                <argument>${native.parallel}</argument>
                             </arguments>
                             <environmentVariables>
-                                <CMAKE_BUILD_PARALLEL_LEVEL>4</CMAKE_BUILD_PARALLEL_LEVEL>
+                                <CMAKE_BUILD_PARALLEL_LEVEL>${native.parallel}</CMAKE_BUILD_PARALLEL_LEVEL>
                             </environmentVariables>
                         </configuration>
                     </execution>
@@ -256,7 +256,6 @@
                     </execution>
                 </executions>
             </plugin>
-            <!-- MORE -->
         </plugins>
     </build>
     <profiles>

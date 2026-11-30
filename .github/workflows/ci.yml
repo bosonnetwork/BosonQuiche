@@ -95,7 +95,7 @@ jobs:
         run: python3 native/scripts/build_native.py --target android-arm64 --stage jni
 
       - name: Build the AAR
-        run: mvn -Pandroid -DskipTests verify
+        run: mvn -Pandroid -pl api,android -Dmaven.test.skip=true verify
 
       - name: Check the AAR payload
         run: |

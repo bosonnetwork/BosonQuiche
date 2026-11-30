@@ -139,6 +139,38 @@ def linux(target, work, manifest, entries):
         '-cp', ':'.join('/runtime/' + entry for entry in entries), 'io.bosonnetwork.quiche.NativeSuite', '--report', '/runtime/result.xml')
 
 
+def select_android_build_tools(sdk):
+    candidates = []
+    for path in (sdk / 'build-tools').iterdir():
+        if not path.is_dir() or not (path / 'd8').is_file():
+            continue
+        match = re.match(r'^(\d+(?:\.\d+)*)(?:-(.+))?$', path.name)
+        if not match:
+            continue
+        version = tuple(int(part) for part in match.group(1).split('.'))
+        stable = match.group(2) is None
+        candidates.append(((version, stable), path))
+    if not candidates:
+        raise ValueError('No Android build-tools with d8 found under ' + str(sdk / 'build-tools'))
+    return max(candidates, key=lambda item: item[0])[1]
+
+
+def select_android_platform(sdk):
+    candidates = []
+    for path in (sdk / 'platforms').glob('android-*'):
+        if not path.is_dir() or not (path / 'android.jar').is_file():
+            continue
+        match = re.match(r'^android-(\d+)(?:-(.+))?$', path.name)
+        if not match:
+            continue
+        api_level = int(match.group(1))
+        base = match.group(2) is None
+        candidates.append(((api_level, base), path))
+    if not candidates:
+        raise ValueError('No Android platform with android.jar found under ' + str(sdk / 'platforms'))
+    return max(candidates, key=lambda item: item[0])[1]
+
+
 def android(work, entries, sdk, serial):
     if not serial or not re.fullmatch(r'emulator-\d+', serial):
         raise ValueError('--serial must explicitly select an Android emulator, never a physical device')
@@ -150,8 +182,8 @@ def android(work, entries, sdk, serial):
     abi = subprocess.check_output([adb, '-s', serial, 'shell', 'getprop', 'ro.product.cpu.abi'], text=True).strip()
     if int(api) < 33 or abi != 'arm64-v8a':
         raise ValueError('Tests require an API 33+ ARM64 emulator')
-    tools = max((sdk / 'build-tools').iterdir(), key=lambda path: tuple(map(int, path.name.split('.'))))
-    platform = max((sdk / 'platforms').glob('android-*'), key=lambda path: path.name)
+    tools = select_android_build_tools(sdk)
+    platform = select_android_platform(sdk)
     classes = work / 'classes.jar'
     resources = {}
     with zipfile.ZipFile(classes, 'w') as output:

@@ -171,23 +171,32 @@ def prepare_driver(source, work, lock, header):
     return driver
 
 
-def build_windows_archive(target, pins, work, env, source, build):
-    """Produce the MSVC static archive with cargo-xwin before CMake configures."""
-    driver = prepare_driver(source, work, config.ROOT / 'native/Cargo.lock',
-                            copyright.header())
-    build_env = dict(env, CARGO_TARGET_DIR=str(build / 'rust'))
-    command = ['cargo', 'xwin', 'rustc', '--release', '--locked', '--target',
-               TARGETS[target].rust, '--manifest-path', str(driver / 'Cargo.toml')]
-    buildlog.step('building the Windows archive with cargo-xwin')
-    subprocess.run(command, env=build_env, check=True)
-    return build / 'rust' / TARGETS[target].rust / 'release' / 'boson_quiche_build.lib'
+def bootstrap_windows_toolchain(target, work, env, toolchain):
+    """Materialize cargo-xwin's clang-cl CMake toolchain file without building quiche."""
+    if toolchain.is_file():
+        return
+    bootstrap = work / 'xwin-bootstrap'
+    bootstrap.mkdir(parents=True, exist_ok=True)
+    config.write_if_changed(
+        bootstrap / 'Cargo.toml',
+        '[package]\nname = "boson-xwin-bootstrap"\nversion = "0.1.0"\nedition = "2021"\n'
+        '[workspace]\n[lib]\npath = "lib.rs"\n',
+    )
+    config.write_if_changed(bootstrap / 'lib.rs', '')
+    build_env = dict(env, CARGO_TARGET_DIR=str(bootstrap / 'target'))
+    buildlog.step('generating the cargo-xwin CMake toolchain file')
+    subprocess.run(
+        ['cargo', 'xwin', 'check', '--offline', '--target', TARGETS[target].rust,
+         '--manifest-path', str(bootstrap / 'Cargo.toml')],
+        env=build_env, check=True,
+    )
 
 
-def prepare_windows_toolchain(target, pins, cache, work, env, source, build):
-    """Provision the pinned MSVC toolchain through cargo-xwin.
+def prepare_windows_toolchain(target, pins, cache, work, env):
+    """Provision the pinned MSVC SDK and CMake toolchain file through cargo-xwin.
 
-    Cross-compiling PE code is a toolchain provisioning step, not a build flag, so
-    it stays here; the compile itself is the CMake project's job.
+    Cross-compiling PE code is a toolchain provisioning step, not a build step, so
+    it stays here; CMake drives both the Cargo archive build and JNI link.
     """
     sdk = cache / ('xwin-llvm20-sdk' + pins['windows_sdk'])
     sdk.mkdir(parents=True, exist_ok=True)
@@ -204,9 +213,7 @@ def prepare_windows_toolchain(target, pins, cache, work, env, source, build):
     crt = prepare_windows_sdk(sdk, pins, env, work)
     triple = TARGETS[target].rust
     toolchain = sdk / 'cmake/clang-cl' / (triple + '-toolchain.cmake')
-    # cargo-xwin generates its CMake integration during its first build, so the
-    # pinned archive is always built here, before CMake can target MSVC.
-    build_windows_archive(target, pins, work, env, source, build)
+    bootstrap_windows_toolchain(target, work, env, toolchain)
     if not toolchain.is_file():
         raise RuntimeError('cargo xwin did not provide ' + str(toolchain))
     return {'sdk': sdk, 'toolchain': toolchain,

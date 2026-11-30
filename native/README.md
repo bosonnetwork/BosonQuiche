@@ -27,7 +27,7 @@ packages a JAR.
 | `platforms.json` | The single platform matrix: id, Rust triple, classifier, library name, machine type, JNI platform, baseline, Android ABI |
 | `quiche.json` | The upstream pin: tag, archive checksum, header checksum, Cargo features |
 | `toolchains.json` | Minimum Rust/CMake versions, builder image names, Windows SDK/CRT selectors, minimum NDK revision and API level |
-| `cmake/` | Toolchain files and templates: `Cargo.toml.in` for the driver crate, `build-info.json.in` for the installed manifest |
+| `cmake/` | Toolchain files, build-time helpers (`generate_macos_exports.cmake`) and templates: `Cargo.toml.in` for the driver crate, `build-info.json.in` for the installed manifest |
 | `src/main/c/` | The JNI layer; `boson_quiche.c` includes `generated.inc` from `codegen/` |
 | `src/test/c/` | Loader fixtures for the negative tests that `--test-natives` compiles |
 | `docker/` | `Dockerfile.linux` (AlmaLinux 8.10, glibc 2.28 baseline) and `Dockerfile.windows` (Ubuntu 24.04, LLVM 20, cargo-xwin) |
@@ -64,12 +64,12 @@ packages a JAR.
    without `-Dquiche.source=...`, and both sides check the extracted
    `quiche/include/quiche.h` against `header_sha256`.
 
-3. **Rust.** CMake drives `cargo rustc --release --locked --target <triple>` on a
+3. **Rust.** CMake drives `cargo [xwin] rustc --release --locked --target <triple>` on a
    generated driver crate that re-exports quiche; the archive lands in
-   `<build>/rust/<triple>/release/`. Windows is the exception: `cargo xwin` builds
-   the MSVC archive first (`native_toolchains.build_windows_archive`) and CMake
-   links it as `QUICHE_ARCHIVE`. Cargo decides its own staleness, so CMake does
-   not track the archive timestamp.
+   `<build>/rust/<triple>/release/`. For Windows targets, Python only provisions
+   the Windows SDK and bootstraps cargo-xwin's CMake toolchain file before
+   handing the build to CMake (`-DBOSON_CARGO_SUBCOMMAND=xwin`). Cargo decides
+   its own staleness, so CMake does not track the archive timestamp.
 
 4. **C and JNI.** `add_library(boson_quiche SHARED src/main/c/boson_quiche.c)`
    compiles the JNI layer together with `generated.inc`, links the Rust archive
@@ -116,9 +116,10 @@ library built from a different recipe is rejected, never packaged.
 ## Runtime tests
 
 `test_runtime.py --target <linux-amd64|linux-arm64|android-arm64>` copies the
-staged library into a container or emulator run, executes the 47 JNI/loader
+staged library into a container or emulator run, executes the JNI/loader
 cases, and writes `.build/runtime-tests/<target>/result.json` with the status,
 binding version and ABI, native hash and test count. `build_all.py` turns that
+file into runtime evidence; `mvn verify` covers the host target through Surefire.
 
 ## Host and container builds
 
@@ -195,5 +196,3 @@ from a different pin, toolchain or CMake recipe is rejected instead of shipped.
 - [`../README.md`](../README.md) - user-facing build instructions.
 - [`../RELEASING.md`](../RELEASING.md) - how a validated build becomes a signed
   release.
-
-file into runtime evidence; `mvn verify` covers the host target through Surefire.

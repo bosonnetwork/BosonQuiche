@@ -249,16 +249,40 @@ def build_environment(target, pins, cache, container):
     return env
 
 
+def locked_windows_msvc_versions(arch):
+    """Return the Cargo.lock-pinned version(s) of windows_<arch>_msvc."""
+    lock = (ROOT / 'native/Cargo.lock').read_text(encoding='utf-8')
+    package = 'windows_' + arch + '_msvc'
+    versions = sorted(set(re.findall(
+        r'^name = "' + re.escape(package) + r'"\r?\nversion = "([^"]+)"$',
+        lock,
+        re.M,
+    )))
+    if not versions:
+        raise ValueError('Missing ' + package + ' entry in native/Cargo.lock')
+    return versions
+
+
 def link_support(target, work, cargo_home):
-    """Collect the MSVC import libraries the Rust archive expects."""
+    """Collect the Cargo.lock-pinned MSVC import libraries the Rust archive expects."""
     directory = work / 'link-support'
     if directory.exists():
         shutil.rmtree(directory)
     directory.mkdir()
     if target.startswith('windows-'):
         arch = 'x86_64' if target == 'windows-amd64' else 'aarch64'
-        for library in sorted(cargo_home.glob('registry/src/*/windows_' + arch + '_msvc-*/lib/*.lib')):
-            shutil.copyfile(library, directory / library.name)
+        package = 'windows_' + arch + '_msvc'
+        for version in locked_windows_msvc_versions(arch):
+            libraries = []
+            for crate_dir in sorted(cargo_home.glob('registry/src/*/' + package + '-' + version)):
+                libraries = sorted(crate_dir.glob('lib/*.lib'))
+                if libraries:
+                    break
+            if not libraries:
+                raise RuntimeError('Missing MSVC import libraries for ' + package + ' ' + version
+                                   + ' in ' + str(cargo_home))
+            for library in libraries:
+                shutil.copyfile(library, directory / library.name)
     return directory
 def configure_build_install(target, source, work, inputs, pins, cache, stage, env, container, test_natives):
     """Run the CMake project for this target and return its build report."""
@@ -275,27 +299,24 @@ def configure_build_install(target, source, work, inputs, pins, cache, stage, en
                '-DBOSON_TEST_NATIVES=' + ('ON' if test_natives else 'OFF')]
     windows_sdk = None
     if target.startswith('windows-'):
-        windows_sdk = toolchains.prepare_windows_toolchain(target, pins, cache, work, env, source, build)
-        # The preset reads the toolchain path from the environment; the driver
-        # only selects it. The archive is prebuilt because cargo-xwin owns the
-        # MSVC toolchain integration.
+        windows_sdk = toolchains.prepare_windows_toolchain(target, pins, cache, work, env)
+        # The preset reads the toolchain path from the environment; CMake drives
+        # both the cargo-xwin static archive build and the JNI link.
         env['BOSON_WINDOWS_TOOLCHAIN'] = str(windows_sdk['toolchain'])
-        command += ['-DQUICHE_ARCHIVE=' + str(rust_archive_path(target, build)),
-                    '-DLINK_SUPPORT=' + str(link_support(target, work, cargo_home)),
-                    '-DBOSON_CARGO_SUBCOMMAND=xwin']
+        command += ['-DBOSON_CARGO_SUBCOMMAND=xwin']
     compiler = output('rustc', '--version').strip()
     if not toolchains.rust_version_supported(compiler, pins['rust_minimum']):
         raise RuntimeError('Rust ' + pins['rust_minimum'] + ' or later is required; found ' + compiler)
     installed = output('rustup', 'target', 'list', '--installed').split()
     if spec.rust not in installed:
         raise RuntimeError('Missing Rust target ' + spec.rust + "; run: rustup target add " + spec.rust)
-    # cargo-xwin already produced the Windows archive.
-    if stage == 'jni' or windows_sdk is None:
-        execute(*command, env=env, cwd=ROOT / 'native')
-        build_command = ['cmake', '--build', str(build), '--parallel', '4']
-        if stage == 'archive':
-            build_command += ['--target', 'quiche_ffi']
-        execute(*build_command, env=env, cwd=ROOT / 'native')
+    execute(*command, env=env, cwd=ROOT / 'native')
+    build_command = ['cmake', '--build', str(build), '--parallel', '4']
+    if stage == 'archive':
+        build_command += ['--target', 'quiche_ffi']
+    execute(*build_command, env=env, cwd=ROOT / 'native')
+    if target.startswith('windows-'):
+        link_support(target, work, cargo_home)
 
     archive = rust_archive_path(target, build)
     machines = toolchains.inspect_archive(archive, target, work, llvm_tools())
@@ -566,7 +587,8 @@ def main(argv=None):
         driver = toolchains.prepare_driver(source, work, ROOT / 'native/Cargo.lock',
                                            copyright.header())
         env = config.clean_environment()
-        env['CARGO_HOME'] = str(ROOT / '.build/cache/cargo-home-macos')
+        env['CARGO_HOME'] = str(ROOT / '.build/cache' /
+                                ('cargo-home-macos' if platform.system() == 'Darwin' else 'cargo-home'))
         execute('cargo', 'generate-lockfile', '--manifest-path', str(driver / 'Cargo.toml'), env=env)
         shutil.copyfile(driver / 'Cargo.lock', ROOT / 'native/Cargo.lock')
     revision = output('git', '-C', str(ROOT), 'rev-parse', 'HEAD').strip()

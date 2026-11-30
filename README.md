@@ -72,7 +72,7 @@ other TLS implementations.
 
 ## Build
 
-Requirements: JDK 11+, Maven 3.6+, Python 3.9+, Rust 1.88+, C/C++ compiler,
+Requirements: JDK 11+, Maven 3.6.3+, Python 3.9+, Rust 1.88+, C/C++ compiler,
 CMake 3.22+ and the host platform development tools. These are minimums:
 newer compilers, SDKs and build tools are accepted, and only the values in
 [native/toolchains.json](native/toolchains.json) and `native/CMakeLists.txt`

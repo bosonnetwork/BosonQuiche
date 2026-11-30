@@ -55,15 +55,18 @@ public final class NativeSuite {
                 .selectors(DiscoverySelectors.selectPackage("io.bosonnetwork.quiche")).build(), listener);
         listener.getSummary().printTo(new PrintWriter(System.out, true));
         listener.getSummary().printFailuresTo(new PrintWriter(System.out, true));
-        if (listener.getSummary().getTestsFoundCount() != 47 || listener.getSummary().getTestsSucceededCount() != 47
+        long found = listener.getSummary().getTestsFoundCount();
+        long succeeded = listener.getSummary().getTestsSucceededCount();
+        if (found < 47 || succeeded != found
                 || listener.getSummary().getTestsFailedCount() != 0
                 || listener.getSummary().getTestsSkippedCount() != 0)
-            throw new AssertionError("Native suite did not pass all 47 tests");
+            throw new AssertionError("Native suite did not pass all discovered tests (found=" + found
+                    + ", succeeded=" + succeeded + ")");
 
         if (args.length == 2 && args[0].equals("--report")) {
             Properties report = new Properties();
             report.setProperty("status", "passed");
-            report.setProperty("tests", "47");
+            report.setProperty("tests", Long.toString(succeeded));
             report.setProperty("java_os", System.getProperty("os.name"));
             report.setProperty("java_arch", System.getProperty("os.arch"));
             report.setProperty("java_version", System.getProperty("java.runtime.version"));
@@ -125,8 +128,8 @@ public final class NativeSuite {
         }
 
         new NativeLoaderTest().androidUsesItsPackagedLibraryWithoutResourceExtraction();
-        if (passed != 29)
-            throw new AssertionError("Expected 29 Android transport cases, ran " + passed);
+        if (passed < 29)
+            throw new AssertionError("Expected at least 29 Android transport cases, ran " + passed);
 
         // Report the measured total so the runtime driver records a measurement,
         // never a constant.

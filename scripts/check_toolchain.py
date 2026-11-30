@@ -39,6 +39,8 @@ import native_toolchains as toolchains
 
 PYTHON_MINIMUM = '3.9'
 JDK_MINIMUM = '11'
+MAVEN_HOST_MINIMUM = '3.6.3'
+MAVEN_RELEASE_MINIMUM = '3.9.2'
 HEADER = ('tool', 'found', 'required', 'status')
 
 
@@ -155,12 +157,13 @@ def jdk_row():
                version_ok and headers_ok, hint)
 
 
-def maven_row():
+def maven_row(mode):
+    minimum = MAVEN_RELEASE_MINIMUM if mode == 'cross-build' else MAVEN_HOST_MINIMUM
     text = first_line(capture('mvn', '-v'))
     found = re.search(r'Apache Maven (\S+)', text)
-    ok = found is not None
-    return row('mvn', found[1] if found else 'not found', 'Maven 3.9+', ok,
-               None if ok else 'install Maven 3.9+ or run the Maven steps through ./mvnw')
+    ok = found is not None and version_at_least(found[1], minimum)
+    return row('mvn', found[1] if found else 'not found', '>= ' + minimum, ok,
+               None if ok else 'install Maven ' + minimum + '+ or run the Maven steps through ./mvnw')
 
 
 def llvm_tools_row():
@@ -226,14 +229,25 @@ def host_row():
 
 def rows_for(mode, pins):
     rows = [host_row(), python_row(), rust_row(pins), cargo_row(pins), cmake_row(pins),
-            compiler_row(), jdk_row(), maven_row()]
+            compiler_row(), jdk_row(), maven_row(mode)]
     if mode == 'cross-build':
         rows += [llvm_tools_row(), android_target_row(), docker_row(), ndk_row(pins)]
+        try:
+            win_image = config.windows_image(pins)
+        except ValueError:
+            win_image = pins['windows_image_prefix'] + 'arm64'
         rows += [image_row(image, pins) for image in
-                 (config.windows_image(pins),
+                 (win_image,
                   pins['linux_image_prefix'] + 'arm64',
                   pins['linux_image_prefix'] + 'amd64')]
     return rows
+
+
+def host_label():
+    try:
+        return config.host_target()
+    except ValueError:
+        return platform.system().lower() + '-' + platform.machine().lower()
 
 
 def main(argv=None):
@@ -248,7 +262,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     pins = json.loads((config.ROOT / 'native/toolchains.json').read_text())
     rows = rows_for(args.mode, pins)
-    buildlog.step(args.mode + ' toolchain (' + config.host_target() + ')'
+    buildlog.step(args.mode + ' toolchain (' + host_label() + ')'
                   + (' - all six targets' if args.mode == 'cross-build' else ''))
     buildlog.table([HEADER] + [item['cells'] for item in rows], indent='  ')
     if args.mode == 'cross-build':

@@ -108,6 +108,7 @@ def source_fingerprint():
     for folder in (
         'api/src',
         'native/src',
+        'native/notices',
         'android/src',
         'native/scripts',
         'native/docker',
@@ -124,24 +125,25 @@ def source_fingerprint():
         )
     # The pinned upstream inputs and the build recipes. codegen/ itself is not
     # hashed: it cannot change an artifact without rewriting api/src or
-    # native/src, and those outputs are hashed instead.
+    # native/src, and those outputs are hashed instead. CMakeLists.txt, presets,
+    # and native/cmake/** support files are covered via config.cmake_identity().
     files.extend(
         ROOT / 'native' / name
         for name in (
+            'platforms.json',
             'quiche.json',
             'Cargo.lock',
-            'CMakeLists.txt',
             'toolchains.json',
         )
     )
-    # The generated sources carry a comment derived from this file.
-    files.append(ROOT / 'LICENSE')
-    return config.identity(
-        {
-            path.relative_to(ROOT).as_posix(): config.digest(path)
-            for path in sorted(set(files))
-        }
-    )
+    # Packaged into every native JAR/AAR and quoted by generated sources.
+    files.extend((ROOT / 'LICENSE', ROOT / 'NOTICE'))
+    payload = {
+        path.relative_to(ROOT).as_posix(): config.digest(path)
+        for path in sorted(set(files))
+    }
+    payload.update(config.cmake_identity())
+    return config.identity(payload)
 
 
 def validate_poms(version):
@@ -472,7 +474,8 @@ def checked_validation(record, version, targets, artifacts):
                     require(
                         platform in targets
                         and result.get('status') == 'passed'
-                        and result.get('tests') == 47
+                        and isinstance(result.get('tests'), int)
+                        and result.get('tests') >= 47
                         and result.get('native_sha256')
                         == targets[platform]['native_sha256']
                         and result.get('binding_version') == version

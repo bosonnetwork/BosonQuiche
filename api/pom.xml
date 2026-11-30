@@ -112,6 +112,10 @@
                     <family>mac</family>
                     <arch>aarch64</arch>
                 </os>
+                <property>
+                    <name>maven.test.skip</name>
+                    <value>!true</value>
+                </property>
             </activation>
             <dependencies>
                 <dependency>
@@ -130,6 +134,10 @@
                     <name>Linux</name>
                     <arch>amd64</arch>
                 </os>
+                <property>
+                    <name>maven.test.skip</name>
+                    <value>!true</value>
+                </property>
             </activation>
             <dependencies>
                 <dependency>
@@ -148,6 +156,10 @@
                     <name>Linux</name>
                     <arch>aarch64</arch>
                 </os>
+                <property>
+                    <name>maven.test.skip</name>
+                    <value>!true</value>
+                </property>
             </activation>
             <dependencies>
                 <dependency>

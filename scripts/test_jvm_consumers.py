@@ -66,9 +66,10 @@ def runtime_xml(path, identity, target=None):
     release.require(
         target is None or target == platform, 'Runtime used the wrong JVM architecture'
     )
+    tests = int(data['tests'])
     release.require(
-        data['status'] == 'passed' and int(data['tests']) == 47,
-        'Runtime did not pass all 47 JNI tests',
+        data['status'] == 'passed' and tests >= 47,
+        'Runtime did not pass at least 47 JNI tests',
     )
     release.require(
         data['native_sha256'] == identity['native_sha256'][platform]
@@ -80,7 +81,7 @@ def runtime_xml(path, identity, target=None):
         data,
         schema=1,
         platform=platform,
-        tests=47,
+        tests=tests,
         binding_abi=int(data['binding_abi']),
         java_os='Windows' if os_id == 'windows' else os_name,
         artifact_set_sha256=identity['artifact_set_sha256'],
@@ -154,8 +155,9 @@ def main():
     consumer = ROOT / 'test-tooling/jvm-consumer/target'
     reports = list((consumer / 'surefire-reports').glob('TEST-*.xml'))
     counts = [ET.parse(path).getroot() for path in reports]
+    host_tests = sum(int(item.get('tests', '0')) for item in counts)
     release.require(
-        sum(int(item.get('tests', '0')) for item in counts) == 47
+        host_tests >= 47
         and all(
             all(
                 int(item.get(key, '0')) == 0
@@ -163,7 +165,7 @@ def main():
             )
             for item in counts
         ),
-        'Packaged host suite did not pass all 47 cases',
+        'Packaged host suite did not pass all JNI cases',
     )
     props = {
         item.get('name'): item.get('value')
@@ -173,7 +175,7 @@ def main():
         'schema': 1,
         'status': 'passed',
         'platform': host,
-        'tests': 47,
+        'tests': host_tests,
         'java_os': props['os.name'],
         'java_arch': props['os.arch'],
         'binding_version': identity['binding_version'],
