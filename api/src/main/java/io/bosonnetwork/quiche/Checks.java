@@ -22,6 +22,8 @@
 
 package io.bosonnetwork.quiche;
 
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.util.Objects;
@@ -63,5 +65,24 @@ final class Checks {
             throw new IllegalArgumentException("Socket address must be resolved");
 
         return address;
+    }
+
+    static byte[] encodeAddress(InetSocketAddress address) {
+        address(address);
+        InetAddress inet = address.getAddress();
+        byte[] ip = inet.getAddress();
+        byte[] encoded = new byte[1 + ip.length + 6];
+        encoded[0] = (byte) ip.length;
+        System.arraycopy(ip, 0, encoded, 1, ip.length);
+        int port = address.getPort();
+        int offset = 1 + ip.length;
+        encoded[offset] = (byte) (port >>> 8);
+        encoded[offset + 1] = (byte) port;
+        int scope = inet instanceof Inet6Address ? ((Inet6Address) inet).getScopeId() : 0;
+        encoded[offset + 2] = (byte) (scope >>> 24);
+        encoded[offset + 3] = (byte) (scope >>> 16);
+        encoded[offset + 4] = (byte) (scope >>> 8);
+        encoded[offset + 5] = (byte) scope;
+        return encoded;
     }
 }

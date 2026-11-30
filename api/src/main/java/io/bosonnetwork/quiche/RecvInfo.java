@@ -41,6 +41,9 @@ public final class RecvInfo {
      */
     public final InetSocketAddress to;
 
+    final byte[] fromEncoded;
+    final byte[] toEncoded;
+
     /**
      * Creates resolved source/destination metadata for a received datagram.
      *
@@ -50,5 +53,7 @@ public final class RecvInfo {
     public RecvInfo(InetSocketAddress from, InetSocketAddress to) {
         this.from = Checks.address(from);
         this.to = Checks.address(to);
+        this.fromEncoded = Checks.encodeAddress(this.from);
+        this.toEncoded = Checks.encodeAddress(this.to);
     }
 }

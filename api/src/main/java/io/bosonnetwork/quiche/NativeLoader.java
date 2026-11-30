@@ -109,6 +109,9 @@ final class NativeLoader {
         String actualQuiche = Native.version();
         if (!expectedQuiche.equals(actualQuiche))
             throw new UnsatisfiedLinkError("Binding requires quiche " + expectedQuiche + ", found " + actualQuiche);
+
+        if (!Native.init())
+            throw new UnsatisfiedLinkError("Could not initialize BosonQuiche JNI cache");
     }
 
     private static UnsatisfiedLinkError incompatible(String message, UnsatisfiedLinkError cause) {

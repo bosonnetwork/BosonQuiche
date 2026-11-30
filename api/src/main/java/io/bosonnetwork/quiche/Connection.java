@@ -128,8 +128,8 @@ public final class Connection extends NativeResource {
         Objects.requireNonNull(info, "info");
 
         synchronized (lock) {
-            int read = Native.recv(pointer(), packet, packet.position(), packet.remaining(), Native.address(info.from),
-                    Native.address(info.to));
+            int read = Native.recv(pointer(), packet, packet.position(), packet.remaining(), info.fromEncoded,
+                    info.toEncoded);
             if (read >= 0)
                 packet.position(packet.position() + read);
 
@@ -168,10 +168,11 @@ public final class Connection extends NativeResource {
      */
     public SendInfo sendOnPath(ByteBuffer out, InetSocketAddress from, InetSocketAddress to) {
         Checks.buffer(out, true);
+        byte[] fromBytes = from == null ? null : Checks.encodeAddress(from);
+        byte[] toBytes = to == null ? null : Checks.encodeAddress(to);
 
         synchronized (lock) {
-            SendInfo info = Native.send(pointer(), out, out.position(), out.remaining(),
-                    from == null ? null : Native.address(from), to == null ? null : Native.address(to));
+            SendInfo info = Native.send(pointer(), out, out.position(), out.remaining(), fromBytes, toBytes);
             if (info != null)
                 out.position(out.position() + info.bytes);
 
@@ -1214,9 +1215,11 @@ public final class Connection extends NativeResource {
     }
 
     private long path(int action, InetSocketAddress local, InetSocketAddress peer) {
+        byte[] localBytes = Checks.encodeAddress(local);
+        byte[] peerBytes = peer == null ? null : Checks.encodeAddress(peer);
+
         synchronized (lock) {
-            return Native.pathAction(pointer(), action, Native.address(local),
-                    peer == null ? null : Native.address(peer));
+            return Native.pathAction(pointer(), action, localBytes, peerBytes);
         }
     }
 
@@ -1370,8 +1373,10 @@ public final class Connection extends NativeResource {
      *         quiche 0.30.1 upstream API</a>
      */
     public InetSocketAddress[] paths(InetSocketAddress local) {
+        byte[] localBytes = Checks.encodeAddress(local);
+
         synchronized (lock) {
-            return Native.paths(pointer(), Native.address(local));
+            return Native.paths(pointer(), localBytes);
         }
     }
 }

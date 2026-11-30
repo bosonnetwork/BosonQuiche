@@ -34,12 +34,8 @@ static jstring log_string(JNIEnv *env, const char *line) {
     /* quiche emits UTF-8, whereas NewStringUTF expects JNI modified UTF-8. */
     jbyteArray encoded = bytes(env, (const uint8_t *) line, strlen(line));
     if (!encoded) return NULL;
-    jclass type = (*env)->FindClass(env, "java/lang/String");
-    if (!type) { (*env)->DeleteLocalRef(env, encoded); return NULL; }
-    jmethodID constructor = (*env)->GetMethodID(env, type, "<init>", "([BLjava/lang/String;)V");
-    jstring encoding = constructor ? (*env)->NewStringUTF(env, "UTF-8") : NULL;
-    jstring result = encoding ? (*env)->NewObject(env, type, constructor, encoded, encoding) : NULL;
-    (*env)->DeleteLocalRef(env, encoding); (*env)->DeleteLocalRef(env, type); (*env)->DeleteLocalRef(env, encoded);
+    jstring result = (*env)->NewObject(env, jni.cls_string, jni.mid_string_bytes_charset, encoded, jni.utf8_encoding);
+    (*env)->DeleteLocalRef(env, encoded);
     return result;
 }
 static void log_callback(const char *line, void *argument) {
@@ -70,7 +66,7 @@ static void log_callback(const char *line, void *argument) {
     if (attached) (*vm)->DetachCurrentThread(vm);
 }
 JNIEXPORT void JNICALL JN(debugLogging)(JNIEnv *env, jclass cls, jobject consumer) {
-    if (log_consumer) { fail(env, "java/lang/IllegalStateException", "Debug logging has already been installed"); return; }
+    if (log_consumer) { illegal_state(env, "Debug logging has already been installed"); return; }
     jclass type = (*env)->GetObjectClass(env, consumer); if (!type) return;
     jmethodID accept = (*env)->GetMethodID(env, type, "accept", "(Ljava/lang/Object;)V");
     (*env)->DeleteLocalRef(env, type); if (!accept) return;
@@ -80,14 +76,18 @@ JNIEXPORT void JNICALL JN(debugLogging)(JNIEnv *env, jclass cls, jobject consume
     if (result != 0) {
         log_consumer = NULL; log_accept = NULL;
         (*env)->DeleteGlobalRef(env, global);
-        fail(env, "java/lang/IllegalStateException", "Upstream quiche logger is already initialized");
+        illegal_state(env, "Upstream quiche logger is already initialized");
     }
 }
-JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) { java_vm = vm; return JNI_VERSION_1_6; }
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    java_vm = vm;
+    return JNI_VERSION_1_6;
+}
 JNIEXPORT void JNICALL JNI_OnUnload(JavaVM *vm, void *reserved) {
     JNIEnv *env = NULL;
-    if (log_consumer && (*vm)->GetEnv(vm, (void **) &env, JNI_VERSION_1_6) == JNI_OK) {
-        (*env)->DeleteGlobalRef(env, log_consumer);
+    if ((*vm)->GetEnv(vm, (void **) &env, JNI_VERSION_1_6) == JNI_OK) {
+        if (log_consumer) (*env)->DeleteGlobalRef(env, log_consumer);
+        jni_cache_free(env);
     }
     log_consumer = NULL;
     log_accept = NULL;

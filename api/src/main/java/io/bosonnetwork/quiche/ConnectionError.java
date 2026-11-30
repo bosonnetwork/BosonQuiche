@@ -41,7 +41,7 @@ public final class ConnectionError {
     ConnectionError(boolean application, long code, byte[] reason) {
         this.application = application;
         this.code = code;
-        this.reason = reason.clone();
+        this.reason = reason;
     }
 
     /**

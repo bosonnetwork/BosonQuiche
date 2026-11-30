@@ -54,7 +54,7 @@ public final class H3Event {
         this.id = id;
         this.type = H3EventType.fromCode(type);
         this.hasMoreFrames = hasMoreFrames;
-        this.headers = Collections.unmodifiableList(Arrays.asList(headers.clone()));
+        this.headers = Collections.unmodifiableList(Arrays.asList(headers));
     }
 
     /**

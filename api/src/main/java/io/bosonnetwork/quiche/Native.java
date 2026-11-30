@@ -63,14 +63,7 @@ final class Native {
     }
 
     static byte[] address(InetSocketAddress address) {
-        Checks.address(address);
-        byte[] ip = address.getAddress().getAddress();
-        ByteBuffer encoded = ByteBuffer.allocate(1 + ip.length + 6);
-        encoded.put((byte) ip.length).put(ip).putShort((short) address.getPort());
-        encoded.putInt(address.getAddress() instanceof Inet6Address ? ((Inet6Address) address.getAddress())
-                .getScopeId() : 0);
-
-        return encoded.array();
+        return Checks.encodeAddress(address);
     }
 
     static InetSocketAddress socketAddress(byte[] bytes, int port, int scope) {
@@ -89,6 +82,8 @@ final class Native {
     static native String bindingVersion();
 
     static native String version();
+
+    static native boolean init();
 
     static native boolean versionIsSupported(int version);
 

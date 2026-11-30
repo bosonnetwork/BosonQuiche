@@ -100,8 +100,9 @@ public final class H3Connection extends NativeResource {
         byte[][] names = new byte[headers.length][];
         byte[][] values = new byte[headers.length][];
         for (int i = 0; i < headers.length; i++) {
-            names[i] = Objects.requireNonNull(headers[i], "header").name();
-            values[i] = headers[i].value();
+            H3Header header = Objects.requireNonNull(headers[i], "header");
+            names[i] = header.rawName();
+            values[i] = header.rawValue();
         }
 
         synchronized (lock) {

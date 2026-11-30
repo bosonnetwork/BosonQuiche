@@ -57,7 +57,23 @@ public final class H3Header {
      * @param value the header value bytes or UTF-8 string
      */
     public H3Header(String name, String value) {
-        this(name.getBytes(StandardCharsets.UTF_8), value.getBytes(StandardCharsets.UTF_8));
+        this(Objects.requireNonNull(name, "name").getBytes(StandardCharsets.UTF_8),
+                Objects.requireNonNull(value, "value").getBytes(StandardCharsets.UTF_8), true);
+    }
+
+    H3Header(byte[] name, byte[] value, boolean owned) {
+        Objects.requireNonNull(name, "name");
+        Objects.requireNonNull(value, "value");
+        this.name = owned ? name : name.clone();
+        this.value = owned ? value : value.clone();
+    }
+
+    byte[] rawName() {
+        return name;
+    }
+
+    byte[] rawValue() {
+        return value;
     }
 
     /**

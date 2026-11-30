@@ -324,10 +324,10 @@ for c_name, name, fields in stats:
     c += f'    jlongArray data = longs(env, values, {len(fields)});\n'
     if name == 'PathStats':
         c += '    jobject local = java_address(env, (struct sockaddr *) &out.local_addr);\n    jobject peer = java_address(env, (struct sockaddr *) &out.peer_addr);\n'
-        c += f'    jobject result = construct(env, "{name}", "([JLjava/net/InetSocketAddress;Ljava/net/InetSocketAddress;)V", data, local, peer);\n'
+        c += f'    jobject result = new_obj(env, &jni.{c_name.removeprefix("quiche_")}, data, local, peer);\n'
         c += '    (*env)->DeleteLocalRef(env, local); (*env)->DeleteLocalRef(env, peer);\n'
     else:
-        c += f'    jobject result = construct(env, "{name}", "([J)V", data);\n'
+        c += f'    jobject result = new_obj(env, &jni.{c_name.removeprefix("quiche_")}, data);\n'
     c += '    (*env)->DeleteLocalRef(env, data); return result;\n}\n'
 c += 'JNIEXPORT jintArray JNICALL JN(enumValues)(JNIEnv *env, jclass cls) {\n    jint values[] = { ' + ', '.join(native_constants) + ' };\n'
 c += f'    jintArray result = (*env)->NewIntArray(env, {len(native_constants)});\n    if (result) (*env)->SetIntArrayRegion(env, result, 0, {len(native_constants)}, values);\n    return result;\n}}\n'

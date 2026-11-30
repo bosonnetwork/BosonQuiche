@@ -39,7 +39,7 @@ JNIEXPORT void JNICALL JN(h3ConfigSet)(JNIEnv *env, jclass cls, jlong handle, ji
 }
 JNIEXPORT jlong JNICALL JN(h3New)(JNIEnv *env, jclass cls, jlong transport, jlong config) {
     quiche_h3_conn *conn = quiche_h3_conn_new_with_transport(PTR(quiche_conn, transport), PTR(quiche_h3_config, config));
-    if (!conn) fail(env, "java/lang/IllegalStateException", "Could not initialize HTTP/3; establish QUIC and configure at least three unidirectional streams");
+    if (!conn) illegal_state(env, "Could not initialize HTTP/3; establish QUIC and configure at least three unidirectional streams");
     return (jlong) (uintptr_t) conn;
 }
 typedef struct {
@@ -74,7 +74,7 @@ JNIEXPORT jobject JNICALL JN(h3Poll)(JNIEnv *env, jclass cls, jlong handle, jlon
         more = quiche_h3_event_headers_has_more_frames(event);
     }
     jobject result = NULL; jobjectArray headers = NULL; jclass header_type = NULL;
-    if (!(*env)->ExceptionCheck(env)) header_type = (*env)->FindClass(env, PACKAGE "H3Header");
+    if (!(*env)->ExceptionCheck(env)) header_type = (jclass) (*env)->NewLocalRef(env, jni.h3_header.cls);
     if (header_type) {
         headers = (*env)->NewObjectArray(env, (jsize) collection.count, header_type, NULL);
         (*env)->DeleteLocalRef(env, header_type);
@@ -83,13 +83,13 @@ JNIEXPORT jobject JNICALL JN(h3Poll)(JNIEnv *env, jclass cls, jlong handle, jlon
         quiche_h3_header *header = &collection.headers[i];
         jbyteArray name = bytes(env, header->name, header->name_len);
         jbyteArray value = (*env)->ExceptionCheck(env) ? NULL : bytes(env, header->value, header->value_len);
-        jobject item = construct(env, "H3Header", "([B[B)V", name, value);
+        jobject item = new_obj(env, &jni.h3_header, name, value, JNI_TRUE);
         (*env)->DeleteLocalRef(env, name); (*env)->DeleteLocalRef(env, value);
         if (!item) break;
         (*env)->SetObjectArrayElement(env, headers, (jsize) i, item); (*env)->DeleteLocalRef(env, item);
         if ((*env)->ExceptionCheck(env)) break;
     }
-    if (headers) result = construct(env, "H3Event", "(JI[L" PACKAGE "H3Header;Z)V", (jlong) id, (jint) type, headers, (jboolean) more);
+    if (headers) result = new_obj(env, &jni.h3_event, (jlong) id, (jint) type, headers, (jboolean) more);
     (*env)->DeleteLocalRef(env, headers); free(collection.headers); quiche_h3_event_free(event);
     return result;
 }
@@ -171,7 +171,7 @@ JNIEXPORT jobject JNICALL JN(h3ParsePriority)(JNIEnv *env, jclass cls, jbyteArra
     int result = quiche_h3_parse_extensible_priority(data.data, data.length, &priority);
     free(data.data); h3_error(env, result);
     if ((*env)->ExceptionCheck(env)) return NULL;
-    return construct(env, "H3Priority", "(IZ)V", (jint) priority.urgency, (jboolean) priority.incremental);
+    return new_obj(env, &jni.h3_priority, (jint) priority.urgency, (jboolean) priority.incremental);
 }
 typedef struct { JNIEnv *env; jbyteArray result; } priority_collection;
 static int collect_priority(uint8_t *data, uint64_t length, void *arg) {

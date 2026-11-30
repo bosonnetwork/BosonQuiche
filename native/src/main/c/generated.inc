@@ -61,7 +61,7 @@ JNIEXPORT jobject JNICALL JN(stats)(JNIEnv *env, jclass cls, jlong handle) {
     quiche_conn_stats(PTR(quiche_conn, handle), &out);
     jlong values[] = { (jlong) out.recv, (jlong) out.sent, (jlong) out.lost, (jlong) out.spurious_lost, (jlong) out.retrans, (jlong) out.sent_bytes, (jlong) out.recv_bytes, (jlong) out.acked_bytes, (jlong) out.lost_bytes, (jlong) out.stream_retrans_bytes, (jlong) out.dgram_recv, (jlong) out.dgram_sent, (jlong) out.paths_count, (jlong) out.reset_stream_count_local, (jlong) out.stopped_stream_count_local, (jlong) out.reset_stream_count_remote, (jlong) out.stopped_stream_count_remote, (jlong) out.data_blocked_sent_count, (jlong) out.stream_data_blocked_sent_count, (jlong) out.data_blocked_recv_count, (jlong) out.stream_data_blocked_recv_count, (jlong) out.streams_blocked_bidi_recv_count, (jlong) out.streams_blocked_uni_recv_count, (jlong) out.path_challenge_rx_count, (jlong) out.bytes_in_flight_duration_msec, (jlong) out.tx_buffered_inconsistent };
     jlongArray data = longs(env, values, 26);
-    jobject result = construct(env, "Stats", "([J)V", data);
+    jobject result = new_obj(env, &jni.stats, data);
     (*env)->DeleteLocalRef(env, data); return result;
 }
 JNIEXPORT jobject JNICALL JN(transportParams)(JNIEnv *env, jclass cls, jlong handle) {
@@ -69,7 +69,7 @@ JNIEXPORT jobject JNICALL JN(transportParams)(JNIEnv *env, jclass cls, jlong han
     if (!quiche_conn_peer_transport_params(PTR(quiche_conn, handle), &out)) return NULL;
     jlong values[] = { (jlong) out.peer_max_idle_timeout, (jlong) out.peer_max_udp_payload_size, (jlong) out.peer_initial_max_data, (jlong) out.peer_initial_max_stream_data_bidi_local, (jlong) out.peer_initial_max_stream_data_bidi_remote, (jlong) out.peer_initial_max_stream_data_uni, (jlong) out.peer_initial_max_streams_bidi, (jlong) out.peer_initial_max_streams_uni, (jlong) out.peer_ack_delay_exponent, (jlong) out.peer_max_ack_delay, (jlong) out.peer_disable_active_migration, (jlong) out.peer_active_conn_id_limit, (jlong) out.peer_max_datagram_frame_size };
     jlongArray data = longs(env, values, 13);
-    jobject result = construct(env, "TransportParams", "([J)V", data);
+    jobject result = new_obj(env, &jni.transport_params, data);
     (*env)->DeleteLocalRef(env, data); return result;
 }
 JNIEXPORT jobject JNICALL JN(pathStats)(JNIEnv *env, jclass cls, jlong handle, jint index) {
@@ -79,7 +79,7 @@ JNIEXPORT jobject JNICALL JN(pathStats)(JNIEnv *env, jclass cls, jlong handle, j
     jlongArray data = longs(env, values, 22);
     jobject local = java_address(env, (struct sockaddr *) &out.local_addr);
     jobject peer = java_address(env, (struct sockaddr *) &out.peer_addr);
-    jobject result = construct(env, "PathStats", "([JLjava/net/InetSocketAddress;Ljava/net/InetSocketAddress;)V", data, local, peer);
+    jobject result = new_obj(env, &jni.path_stats, data, local, peer);
     (*env)->DeleteLocalRef(env, local); (*env)->DeleteLocalRef(env, peer);
     (*env)->DeleteLocalRef(env, data); return result;
 }
@@ -88,7 +88,7 @@ JNIEXPORT jobject JNICALL JN(h3Stats)(JNIEnv *env, jclass cls, jlong handle) {
     quiche_h3_conn_stats(PTR(quiche_h3_conn, handle), &out);
     jlong values[] = { (jlong) out.qpack_encoder_stream_recv_bytes, (jlong) out.qpack_decoder_stream_recv_bytes };
     jlongArray data = longs(env, values, 2);
-    jobject result = construct(env, "H3Stats", "([J)V", data);
+    jobject result = new_obj(env, &jni.h3_stats, data);
     (*env)->DeleteLocalRef(env, data); return result;
 }
 JNIEXPORT jintArray JNICALL JN(enumValues)(JNIEnv *env, jclass cls) {

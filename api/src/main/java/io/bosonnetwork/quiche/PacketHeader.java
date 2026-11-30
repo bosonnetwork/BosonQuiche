@@ -46,9 +46,9 @@ public final class PacketHeader {
     PacketHeader(long version, int type, byte[] sourceId, byte[] destinationId, byte[] token) {
         this.version = version;
         this.type = PacketType.fromCode(type);
-        this.sourceId = sourceId.clone();
-        this.destinationId = destinationId.clone();
-        this.token = token.clone();
+        this.sourceId = sourceId;
+        this.destinationId = destinationId;
+        this.token = token;
     }
 
     /**

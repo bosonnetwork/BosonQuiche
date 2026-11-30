@@ -28,7 +28,6 @@
 #endif
 #include <limits.h>
 #include <stdarg.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -44,35 +43,174 @@ _Static_assert(sizeof(long) == 4, "Windows requires the LLP64 ABI");
 _Static_assert(sizeof(time_t) == 8, "Windows time_t must be 64 bits");
 #endif
 
-static void fail(JNIEnv *env, const char *type, const char *message) {
-    if ((*env)->ExceptionCheck(env)) return;
-    jclass cls = (*env)->FindClass(env, type);
-    if (cls) { (*env)->ThrowNew(env, cls, message); (*env)->DeleteLocalRef(env, cls); }
+typedef struct {
+    jweak cls;
+    jmethodID init;
+} cached_ctor;
+
+typedef struct {
+    bool initialized;
+    /* Bootstrap JDK classes (strong global refs; never pin app class loaders). */
+    jclass cls_string;
+    jmethodID mid_string_bytes_charset;
+    jstring utf8_encoding;
+    jclass cls_inet_socket_address;
+    jclass cls_byte_array;
+    jclass cls_iae;
+    jclass cls_oom;
+    jclass cls_ise;
+
+    /* Defining-loader classes (weak global refs so isolated class loaders can unload). */
+    jweak cls_native;
+    jmethodID mid_socket_address;
+    cached_ctor quiche_exception;
+    cached_ctor h3_exception;
+    cached_ctor packet_header;
+    cached_ctor timespec;
+    cached_ctor send_info;
+    cached_ctor stream_result;
+    cached_ctor connection_error;
+    cached_ctor path_event;
+    cached_ctor stats;
+    cached_ctor transport_params;
+    cached_ctor path_stats;
+    cached_ctor h3_stats;
+    cached_ctor h3_header;
+    cached_ctor h3_event;
+    cached_ctor h3_priority;
+} jni_cache;
+
+static jni_cache jni;
+
+static bool cache_global_class(JNIEnv *env, const char *name, jclass *out) {
+    jclass local = (*env)->FindClass(env, name);
+    if (!local) return false;
+    *out = (jclass) (*env)->NewGlobalRef(env, local);
+    (*env)->DeleteLocalRef(env, local);
+    return *out != NULL;
 }
 
-static void invalid(JNIEnv *env, const char *message) { fail(env, "java/lang/IllegalArgumentException", message); }
-static void oom(JNIEnv *env) { fail(env, "java/lang/OutOfMemoryError", "Native allocation failed"); }
+static bool cache_weak_ctor(JNIEnv *env, const char *name, const char *signature, cached_ctor *out) {
+    jclass local = (*env)->FindClass(env, name);
+    if (!local) return false;
+    jmethodID init = (*env)->GetMethodID(env, local, "<init>", signature);
+    jweak weak = init ? (*env)->NewWeakGlobalRef(env, local) : NULL;
+    (*env)->DeleteLocalRef(env, local);
+    if (!weak) return false;
+    out->cls = weak;
+    out->init = init;
+    return true;
+}
 
-static jobject construct(JNIEnv *env, const char *type, const char *signature, ...) {
+static void free_global_ref(JNIEnv *env, jobject *ref) {
+    if (*ref) { (*env)->DeleteGlobalRef(env, *ref); *ref = NULL; }
+}
+
+static void free_weak_ref(JNIEnv *env, jweak *ref) {
+    if (*ref) { (*env)->DeleteWeakGlobalRef(env, *ref); *ref = NULL; }
+}
+
+static void jni_cache_free(JNIEnv *env) {
+    free_global_ref(env, (jobject *) &jni.cls_string);
+    free_global_ref(env, (jobject *) &jni.utf8_encoding);
+    free_global_ref(env, (jobject *) &jni.cls_inet_socket_address);
+    free_global_ref(env, (jobject *) &jni.cls_byte_array);
+    free_global_ref(env, (jobject *) &jni.cls_iae);
+    free_global_ref(env, (jobject *) &jni.cls_oom);
+    free_global_ref(env, (jobject *) &jni.cls_ise);
+
+    free_weak_ref(env, &jni.cls_native);
+    free_weak_ref(env, &jni.quiche_exception.cls);
+    free_weak_ref(env, &jni.h3_exception.cls);
+    free_weak_ref(env, &jni.packet_header.cls);
+    free_weak_ref(env, &jni.timespec.cls);
+    free_weak_ref(env, &jni.send_info.cls);
+    free_weak_ref(env, &jni.stream_result.cls);
+    free_weak_ref(env, &jni.connection_error.cls);
+    free_weak_ref(env, &jni.path_event.cls);
+    free_weak_ref(env, &jni.stats.cls);
+    free_weak_ref(env, &jni.transport_params.cls);
+    free_weak_ref(env, &jni.path_stats.cls);
+    free_weak_ref(env, &jni.h3_stats.cls);
+    free_weak_ref(env, &jni.h3_header.cls);
+    free_weak_ref(env, &jni.h3_event.cls);
+    free_weak_ref(env, &jni.h3_priority.cls);
+    memset(&jni, 0, sizeof(jni));
+}
+
+static bool jni_cache_init(JNIEnv *env) {
+    memset(&jni, 0, sizeof(jni));
+    if (!cache_global_class(env, "java/lang/String", &jni.cls_string)) return false;
+    jni.mid_string_bytes_charset = (*env)->GetMethodID(env, jni.cls_string, "<init>", "([BLjava/lang/String;)V");
+    if (!jni.mid_string_bytes_charset) return false;
+    jstring utf8 = (*env)->NewStringUTF(env, "UTF-8");
+    if (!utf8) return false;
+    jni.utf8_encoding = (jstring) (*env)->NewGlobalRef(env, utf8);
+    (*env)->DeleteLocalRef(env, utf8);
+    if (!jni.utf8_encoding) return false;
+
+    if (!cache_global_class(env, "java/net/InetSocketAddress", &jni.cls_inet_socket_address)) return false;
+    if (!cache_global_class(env, "[B", &jni.cls_byte_array)) return false;
+    if (!cache_global_class(env, "java/lang/IllegalArgumentException", &jni.cls_iae)) return false;
+    if (!cache_global_class(env, "java/lang/OutOfMemoryError", &jni.cls_oom)) return false;
+    if (!cache_global_class(env, "java/lang/IllegalStateException", &jni.cls_ise)) return false;
+
+    jclass native_cls = (*env)->FindClass(env, PACKAGE "Native");
+    if (!native_cls) return false;
+    jni.mid_socket_address = (*env)->GetStaticMethodID(env, native_cls, "socketAddress", "([BII)Ljava/net/InetSocketAddress;");
+    jni.cls_native = jni.mid_socket_address ? (*env)->NewWeakGlobalRef(env, native_cls) : NULL;
+    (*env)->DeleteLocalRef(env, native_cls);
+    if (!jni.cls_native) return false;
+
+    bool ok = cache_weak_ctor(env, PACKAGE "QuicheException", "(IJ)V", &jni.quiche_exception)
+        && cache_weak_ctor(env, PACKAGE "H3Exception", "(I)V", &jni.h3_exception)
+        && cache_weak_ctor(env, PACKAGE "PacketHeader", "(JI[B[B[B)V", &jni.packet_header)
+        && cache_weak_ctor(env, PACKAGE "Timespec", "(JJ)V", &jni.timespec)
+        && cache_weak_ctor(env, PACKAGE "SendInfo",
+                           "(ILjava/net/InetSocketAddress;Ljava/net/InetSocketAddress;L" PACKAGE "Timespec;J)V",
+                           &jni.send_info)
+        && cache_weak_ctor(env, PACKAGE "StreamResult", "(IZ)V", &jni.stream_result)
+        && cache_weak_ctor(env, PACKAGE "ConnectionError", "(ZJ[B)V", &jni.connection_error)
+        && cache_weak_ctor(env, PACKAGE "PathEvent",
+                           "(ILjava/net/InetSocketAddress;Ljava/net/InetSocketAddress;Ljava/net/InetSocketAddress;Ljava/net/InetSocketAddress;JJ)V",
+                           &jni.path_event)
+        && cache_weak_ctor(env, PACKAGE "Stats", "([J)V", &jni.stats)
+        && cache_weak_ctor(env, PACKAGE "TransportParams", "([J)V", &jni.transport_params)
+        && cache_weak_ctor(env, PACKAGE "PathStats",
+                           "([JLjava/net/InetSocketAddress;Ljava/net/InetSocketAddress;)V",
+                           &jni.path_stats)
+        && cache_weak_ctor(env, PACKAGE "H3Stats", "([J)V", &jni.h3_stats)
+        && cache_weak_ctor(env, PACKAGE "H3Header", "([B[BZ)V", &jni.h3_header)
+        && cache_weak_ctor(env, PACKAGE "H3Event", "(JI[L" PACKAGE "H3Header;Z)V", &jni.h3_event)
+        && cache_weak_ctor(env, PACKAGE "H3Priority", "(IZ)V", &jni.h3_priority);
+    if (ok) jni.initialized = true;
+    return ok;
+}
+
+static void fail_class(JNIEnv *env, jclass cls, const char *message) {
+    if ((*env)->ExceptionCheck(env)) return;
+    if (cls) (*env)->ThrowNew(env, cls, message);
+}
+
+static void invalid(JNIEnv *env, const char *message) { fail_class(env, jni.cls_iae, message); }
+static void oom(JNIEnv *env) { fail_class(env, jni.cls_oom, "Native allocation failed"); }
+static void illegal_state(JNIEnv *env, const char *message) { fail_class(env, jni.cls_ise, message); }
+
+static jobject new_obj(JNIEnv *env, const cached_ctor *ctor, ...) {
     if ((*env)->ExceptionCheck(env)) return NULL;
-    char name[160];
-    snprintf(name, sizeof(name), PACKAGE "%s", type);
-    jclass cls = (*env)->FindClass(env, name);
+    jclass cls = (jclass) (*env)->NewLocalRef(env, ctor->cls);
     if (!cls) return NULL;
-    jmethodID constructor = (*env)->GetMethodID(env, cls, "<init>", signature);
-    jobject object = NULL;
-    if (constructor) {
-        va_list args; va_start(args, signature);
-        object = (*env)->NewObjectV(env, cls, constructor, args);
-        va_end(args);
-    }
+    va_list args;
+    va_start(args, ctor);
+    jobject object = (*env)->NewObjectV(env, cls, ctor->init, args);
+    va_end(args);
     (*env)->DeleteLocalRef(env, cls);
     return object;
 }
 
 static void quic_error(JNIEnv *env, int result, uint64_t stream_error) {
     if ((*env)->ExceptionCheck(env)) return;
-    jobject error = construct(env, "QuicheException", "(IJ)V", (jint) result, (jlong) stream_error);
+    jobject error = new_obj(env, &jni.quiche_exception, (jint) result, (jlong) stream_error);
     if (error) { (*env)->Throw(env, error); (*env)->DeleteLocalRef(env, error); }
 }
 
@@ -88,7 +226,7 @@ static int64_t io_result(JNIEnv *env, int64_t result) {
 
 static void h3_error(JNIEnv *env, int64_t result) {
     if (result >= 0 || (*env)->ExceptionCheck(env)) return;
-    jobject error = construct(env, "H3Exception", "(I)V", (jint) result);
+    jobject error = new_obj(env, &jni.h3_exception, (jint) result);
     if (error) { (*env)->Throw(env, error); (*env)->DeleteLocalRef(env, error); }
 }
 
@@ -182,14 +320,10 @@ static jobject java_address(JNIEnv *env, const struct sockaddr *input) {
     } else { invalid(env, "Unknown native address family"); return NULL; }
     jbyteArray data = bytes(env, ip, (size_t) length);
     if (!data) return NULL;
-    jclass cls = (*env)->FindClass(env, PACKAGE "Native");
+    jclass cls = (jclass) (*env)->NewLocalRef(env, jni.cls_native);
     if (!cls) { (*env)->DeleteLocalRef(env, data); return NULL; }
-    jmethodID method = (*env)->GetStaticMethodID(env, cls, "socketAddress", "([BII)Ljava/net/InetSocketAddress;");
-    jobject result = NULL;
-    if (method) {
-        result = (*env)->CallStaticObjectMethod(env, cls, method, data, (jint) port, (jint) scope);
-        if ((*env)->ExceptionCheck(env)) result = NULL;
-    }
+    jobject result = (*env)->CallStaticObjectMethod(env, cls, jni.mid_socket_address, data, (jint) port, (jint) scope);
+    if ((*env)->ExceptionCheck(env)) result = NULL;
     (*env)->DeleteLocalRef(env, cls); (*env)->DeleteLocalRef(env, data);
     return result;
 }
@@ -204,6 +338,13 @@ JNIEXPORT jint JNICALL JN(bindingAbi)(JNIEnv *env, jclass cls) {
 
 JNIEXPORT jstring JNICALL JN(bindingVersion)(JNIEnv *env, jclass cls) {
     return (*env)->NewStringUTF(env, BOSON_BINDING_VERSION);
+}
+
+JNIEXPORT jboolean JNICALL JN(init)(JNIEnv *env, jclass cls) {
+    if (jni.initialized) return JNI_TRUE;
+    if (jni_cache_init(env)) return JNI_TRUE;
+    jni_cache_free(env);
+    return JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL JN(versionIsSupported)(JNIEnv *env, jclass cls, jint version) {
@@ -278,7 +419,7 @@ JNIEXPORT jobject JNICALL JN(headerInfo)(JNIEnv *env, jclass cls, jobject data, 
     if (check(env, result) < 0) { free(token); return NULL; }
     jbyteArray source = bytes(env, scid, scid_length), destination = bytes(env, dcid, dcid_len), tok = bytes(env, token, token_length);
     free(token);
-    jobject out = construct(env, "PacketHeader", "(JI[B[B[B)V", (jlong) version, (jint) type, source, destination, tok);
+    jobject out = new_obj(env, &jni.packet_header, (jlong) version, (jint) type, source, destination, tok);
     (*env)->DeleteLocalRef(env, source); (*env)->DeleteLocalRef(env, destination); (*env)->DeleteLocalRef(env, tok);
     return out;
 }
@@ -341,7 +482,7 @@ JNIEXPORT jobject JNICALL JN(send)(JNIEnv *env, jclass cls, jlong handle, jobjec
     jobject source = java_address(env, (struct sockaddr *) &info.from);
     if ((*env)->ExceptionCheck(env)) return NULL;
     jobject destination = java_address(env, (struct sockaddr *) &info.to);
-    jobject time = construct(env, "Timespec", "(JJ)V", (jlong) info.at.tv_sec, (jlong) info.at.tv_nsec);
+    jobject time = new_obj(env, &jni.timespec, (jlong) info.at.tv_sec, (jlong) info.at.tv_nsec);
     jlong delay = 0;
 #if !defined(_WIN32) && !defined(__APPLE__)
     /* quiche exposes CLOCK_MONOTONIC timestamps on Linux/Android. Its macOS
@@ -362,8 +503,7 @@ JNIEXPORT jobject JNICALL JN(send)(JNIEnv *env, jclass cls, jlong handle, jobjec
         }
     }
 #endif
-    jobject out = construct(env, "SendInfo", "(ILjava/net/InetSocketAddress;Ljava/net/InetSocketAddress;L" PACKAGE "Timespec;J)V",
-                            (jint) result, source, destination, time, delay);
+    jobject out = new_obj(env, &jni.send_info, (jint) result, source, destination, time, delay);
     (*env)->DeleteLocalRef(env, source); (*env)->DeleteLocalRef(env, destination); (*env)->DeleteLocalRef(env, time);
     return out;
 }
@@ -374,7 +514,7 @@ JNIEXPORT jobject JNICALL JN(streamRecv)(JNIEnv *env, jclass cls, jlong handle, 
     ssize_t result = quiche_conn_stream_recv(PTR(quiche_conn, handle), (uint64_t) stream, data, (size_t) length, &fin, &code);
     if (result == QUICHE_ERR_DONE) return NULL;
     if (result < 0) { quic_error(env, (int) result, code); return NULL; }
-    return construct(env, "StreamResult", "(IZ)V", (jint) result, (jboolean) fin);
+    return new_obj(env, &jni.stream_result, (jint) result, (jboolean) fin);
 }
 
 JNIEXPORT jint JNICALL JN(streamSend)(JNIEnv *env, jclass cls, jlong handle, jlong stream, jobject input, jint offset, jint length, jboolean fin) {
@@ -514,7 +654,7 @@ JNIEXPORT jobject JNICALL JN(connectionError)(JNIEnv *env, jclass cls, jlong han
         : quiche_conn_local_error(PTR(quiche_conn, handle), &application, &code, &reason, &length);
     if (!has_error) return NULL;
     jbyteArray copied = bytes(env, reason, length);
-    jobject result = construct(env, "ConnectionError", "(ZJ[B)V", (jboolean) application, (jlong) code, copied);
+    jobject result = new_obj(env, &jni.connection_error, (jboolean) application, (jlong) code, copied);
     (*env)->DeleteLocalRef(env, copied); return result;
 }
 
@@ -560,9 +700,7 @@ JNIEXPORT jobjectArray JNICALL JN(connectionIds)(JNIEnv *env, jclass cls, jlong 
     }
     quiche_connection_id_iter_free(iter);
     if ((*env)->ExceptionCheck(env)) { free(data); return NULL; }
-    jclass type = (*env)->FindClass(env, "[B");
-    jobjectArray result = type ? (*env)->NewObjectArray(env, (jsize) count, type, NULL) : NULL;
-    if (type) (*env)->DeleteLocalRef(env, type);
+    jobjectArray result = (*env)->NewObjectArray(env, (jsize) count, jni.cls_byte_array, NULL);
     for (size_t i = 0; result && i < count; i++) {
         jbyteArray value = bytes(env, data[i].id, data[i].length); if (!value) break;
         (*env)->SetObjectArrayElement(env, result, (jsize) i, value); (*env)->DeleteLocalRef(env, value);
@@ -623,8 +761,7 @@ JNIEXPORT jobject JNICALL JN(pathEvent)(JNIEnv *env, jclass cls, jlong handle) {
         if (!(*env)->ExceptionCheck(env)) old_to = java_address(env, (struct sockaddr *) &old_peer);
     }
     quiche_path_event_free(event);
-    jobject result = construct(env, "PathEvent", "(ILjava/net/InetSocketAddress;Ljava/net/InetSocketAddress;Ljava/net/InetSocketAddress;Ljava/net/InetSocketAddress;JJ)V",
-                               (jint) type, from, to, old_from, old_to, (jlong) id, (jlong) pmtu);
+    jobject result = new_obj(env, &jni.path_event, (jint) type, from, to, old_from, old_to, (jlong) id, (jlong) pmtu);
     (*env)->DeleteLocalRef(env, from); (*env)->DeleteLocalRef(env, to); (*env)->DeleteLocalRef(env, old_from); (*env)->DeleteLocalRef(env, old_to);
     return result;
 }
@@ -641,9 +778,7 @@ JNIEXPORT jobjectArray JNICALL JN(paths)(JNIEnv *env, jclass cls, jlong handle, 
     }
     quiche_socket_addr_iter_free(iter);
     if ((*env)->ExceptionCheck(env)) { free(data); return NULL; }
-    jclass type = (*env)->FindClass(env, "java/net/InetSocketAddress");
-    jobjectArray result = type ? (*env)->NewObjectArray(env, (jsize) count, type, NULL) : NULL;
-    if (type) (*env)->DeleteLocalRef(env, type);
+    jobjectArray result = (*env)->NewObjectArray(env, (jsize) count, jni.cls_inet_socket_address, NULL);
     for (size_t i = 0; result && i < count; i++) {
         jobject value = java_address(env, (struct sockaddr *) &data[i]); if (!value) break;
         (*env)->SetObjectArrayElement(env, result, (jsize) i, value); (*env)->DeleteLocalRef(env, value);
