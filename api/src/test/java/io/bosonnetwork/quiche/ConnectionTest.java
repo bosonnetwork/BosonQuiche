@@ -237,6 +237,20 @@ class ConnectionTest {
     @Test
     void buffersAndAddressesAreCheckedBeforeNativeCalls() {
         try (Pair pair = new Pair()) {
+            assertThrows(NullPointerException.class, () -> pair.client.recv(null, new RecvInfo(pair.serverAddress, pair.clientAddress)));
+            assertThrows(NullPointerException.class, () -> pair.client.recv(ByteBuffer.allocateDirect(100), null));
+            assertThrows(NullPointerException.class, () -> pair.client.send(null));
+            assertThrows(NullPointerException.class, () -> pair.client.sendOnPath(null, pair.clientAddress, pair.serverAddress));
+            assertThrows(NullPointerException.class, () -> pair.client.streamSend(0, null, false));
+            assertThrows(NullPointerException.class, () -> pair.client.streamRecv(0, null));
+            assertThrows(NullPointerException.class, () -> pair.client.streamShutdown(0, null, 0));
+            assertThrows(NullPointerException.class, () -> pair.client.probePath(null, pair.serverAddress));
+            assertThrows(NullPointerException.class, () -> pair.client.probePath(pair.clientAddress, null));
+            assertThrows(NullPointerException.class, () -> pair.client.migrate(null, pair.serverAddress));
+            assertThrows(NullPointerException.class, () -> pair.client.migrate(pair.clientAddress, null));
+            assertThrows(NullPointerException.class, () -> pair.client.isPathValidated(pair.clientAddress, null));
+            assertThrows(NullPointerException.class, () -> pair.client.sendQuantumOnPath(pair.clientAddress, null));
+            assertThrows(NullPointerException.class, () -> pair.client.sendAckElicitingOnPath(pair.clientAddress, null));
             assertThrows(IllegalArgumentException.class, () -> pair.client.recv(ByteBuffer.allocateDirect(100)
                     .asReadOnlyBuffer(), new RecvInfo(pair.serverAddress, pair.clientAddress)));
             assertThrows(IllegalArgumentException.class, () -> pair.client.send(ByteBuffer.allocate(100)));
@@ -247,6 +261,136 @@ class ConnectionTest {
             ByteBuffer tooSmall = ByteBuffer.allocateDirect(20);
             assertNull(pair.server.send(tooSmall));
             assertEquals(0, tooSmall.position());
+        }
+    }
+
+    @Test
+    void streamReadinessCapacityStopSendingDgramTooShortAndTransportClose() {
+        try (Pair pair = new Pair()) {
+            pair.handshake();
+            assertEquals(-1, pair.server.streamReadableNext());
+            assertTrue(pair.client.timeoutAsMillis() >= 0);
+
+            // Open stream 0 and exercise streamCapacity / streamWritable / writable / streamWritableNext.
+            assertEquals(4, pair.client.streamSend(0, Pair.data(new byte[]{1, 2, 3, 4}), false));
+            assertTrue(pair.client.streamCapacity(0) > 0);
+            assertTrue(pair.client.streamWritable(0, 64));
+            assertFalse(pair.client.streamWritable(0, 10_000_000));
+            pair.pump();
+
+            assertEquals(0, pair.server.streamReadableNext());
+            ByteBuffer out = ByteBuffer.allocateDirect(32);
+            StreamResult first = pair.server.streamRecv(0, out);
+            assertNotNull(first);
+            assertEquals(4, first.bytes);
+            assertEquals(-1, pair.server.streamReadableNext());
+
+            // Lower the watermark back below available capacity so writable() reports stream 0.
+            assertTrue(pair.client.streamWritable(0, 16));
+            long[] writableStreams = pair.client.writable();
+            assertTrue(Arrays.stream(writableStreams).anyMatch(id -> id == 0));
+
+            // Open stream 4 and exercise streamWritableNext() (returns each newly armed stream once).
+            assertEquals(1, pair.client.streamSend(4, Pair.data(new byte[]{1}), false));
+            assertEquals(4, pair.client.streamWritableNext());
+            assertEquals(-1, pair.client.streamWritableNext());
+
+            // STOP_SENDING via Shutdown.READ propagates STREAM_STOPPED with the application error code.
+            pair.server.streamShutdown(0, Shutdown.READ, 77);
+            pair.pump();
+            QuicheException stopped = assertThrows(QuicheException.class,
+                    () -> pair.client.streamSend(0, Pair.data(new byte[]{5}), false));
+            assertEquals(QuicheError.STREAM_STOPPED, stopped.error());
+            assertEquals(77, stopped.streamErrorCode());
+
+            // Datagram receive into a too-short buffer reports BUFFER_TOO_SHORT without advancing position.
+            pair.client.dgramSend(Pair.data(new byte[]{10, 20, 30, 40}));
+            pair.pump();
+            assertEquals(4, pair.server.dgramRecvFrontLen());
+            ByteBuffer tooSmallDgram = ByteBuffer.allocateDirect(2);
+            assertEquals(QuicheError.BUFFER_TOO_SHORT,
+                    assertThrows(QuicheException.class, () -> pair.server.dgramRecv(tooSmallDgram)).error());
+            assertEquals(0, tooSmallDgram.position());
+            pair.client.dgramSend(Pair.data(new byte[]{50, 60}));
+            pair.pump();
+            out.clear();
+            assertEquals(2, pair.server.dgramRecv(out));
+            assertArrayEquals(new byte[]{50, 60}, Pair.take(out));
+
+            // Transport-level close (application = false) and defensive-copy isolation on ConnectionError.reason().
+            byte[] reason = {7, 8, 9};
+            pair.client.close(false, 9, reason);
+            reason[0] = 0;
+            pair.pump();
+            ConnectionError localErr = pair.client.localError();
+            ConnectionError peerErr = pair.server.peerError();
+            assertNotNull(localErr);
+            assertNotNull(peerErr);
+            assertFalse(localErr.application);
+            assertFalse(peerErr.application);
+            assertEquals(9, peerErr.code);
+            byte[] copiedReason = peerErr.reason();
+            assertArrayEquals(new byte[]{7, 8, 9}, copiedReason);
+            copiedReason[0] = 0;
+            assertArrayEquals(new byte[]{7, 8, 9}, peerErr.reason());
+        }
+    }
+
+    @Test
+    void retryAcceptWithOriginalDestinationConnectionId() {
+        java.net.InetSocketAddress clientAddr = new java.net.InetSocketAddress("127.0.0.1", 41000);
+        java.net.InetSocketAddress serverAddr = new java.net.InetSocketAddress("127.0.0.1", 41001);
+        try (Config clientConfig = Pair.config("boson-test");
+                Config serverConfig = Pair.config("boson-test")) {
+            serverConfig.loadCertChainFromPemFile(Pair.resource("server-cert.pem"))
+                    .loadPrivKeyFromPemFile(Pair.resource("server-key.pem"));
+            clientConfig.verifyPeer(true).loadVerifyLocationsFromFile(Pair.resource("server-cert.pem"));
+
+            try (Connection client = Connection.connect("localhost", Pair.cid(), clientAddr, serverAddr, clientConfig)) {
+                ByteBuffer buf = ByteBuffer.allocateDirect(1350);
+                SendInfo initialInfo = client.send(buf);
+                assertNotNull(initialInfo);
+                buf.flip();
+                PacketHeader initialHeader = Quiche.headerInfo(buf, 16);
+                assertEquals(PacketType.INITIAL, initialHeader.type);
+
+                byte[] originalDcid = initialHeader.destinationId();
+                byte[] retryScid = Pair.cid();
+                byte[] token = {11, 22, 33, 44};
+                ByteBuffer retryPacket = ByteBuffer.allocateDirect(1350);
+                int retryLen = Quiche.retry(initialHeader.sourceId(), originalDcid, retryScid, token,
+                        initialHeader.version, retryPacket);
+                assertTrue(retryLen > 0);
+                retryPacket.flip();
+                assertEquals(retryLen, client.recv(retryPacket, new RecvInfo(serverAddr, clientAddr)));
+
+                buf.clear();
+                SendInfo retriedInfo = client.send(buf);
+                assertNotNull(retriedInfo);
+                buf.flip();
+                PacketHeader retriedHeader = Quiche.headerInfo(buf, 16);
+                assertEquals(PacketType.INITIAL, retriedHeader.type);
+                assertArrayEquals(retryScid, retriedHeader.destinationId());
+                assertArrayEquals(token, retriedHeader.token());
+
+                try (Connection server = Connection.accept(retryScid, originalDcid, serverAddr, clientAddr, serverConfig)) {
+                    server.recv(buf, new RecvInfo(retriedInfo.from, retriedInfo.to));
+                    for (int round = 0; round < 64 && (!client.isEstablished() || !server.isEstablished()); round++) {
+                        Pair.transfer(server, client);
+                        Pair.transfer(client, server);
+                    }
+                    assertTrue(client.isEstablished());
+                    assertTrue(server.isEstablished());
+
+                    client.streamSend(0, Pair.data(new byte[]{42}), true);
+                    Pair.transfer(client, server);
+                    ByteBuffer out = ByteBuffer.allocateDirect(16);
+                    StreamResult result = server.streamRecv(0, out);
+                    assertNotNull(result);
+                    assertTrue(result.fin);
+                    assertArrayEquals(new byte[]{42}, Pair.take(out));
+                }
+            }
         }
     }
 }

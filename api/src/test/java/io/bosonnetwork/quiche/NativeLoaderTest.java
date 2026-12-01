@@ -126,6 +126,39 @@ class NativeLoaderTest {
                         java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
             }
 
+            // A regular file or symlink configured as boson.quiche.tmpdir must fall back
+            // to an isolated private temp directory rather than trusting the redirected path.
+            Path regularFile = tmpRoot.resolve("not-a-directory");
+            Files.write(regularFile, new byte[]{1});
+            System.setProperty("boson.quiche.tmpdir", regularFile.toString());
+            RecordingLinker fileFallback = new RecordingLinker();
+            NativeLoader.loadLibrary(null, platform, fileFallback);
+            assertEquals(1, fileFallback.calls.size());
+            Path fileFallbackPath = Path.of(fileFallback.calls.get(0).substring("path:".length()));
+            assertFalse(fileFallbackPath.startsWith(tmpRoot),
+                    "Regular-file tmpdir must fall back to a private temp directory");
+
+            Path linkTarget = Files.createDirectory(tmpRoot.resolve("real-dir"));
+            Path symlinkBase = Files.createDirectory(tmpRoot.resolve("symlink-base"));
+            Path plantedCacheRoot = symlinkBase.resolve(library.getParent().getParent().getFileName());
+            boolean symlinkCreated = false;
+            try {
+                Files.createSymbolicLink(plantedCacheRoot, linkTarget);
+                symlinkCreated = true;
+            } catch (UnsupportedOperationException | java.io.IOException ignored) {
+                /* Symlink creation may require elevated privileges on Windows. */
+            }
+            if (symlinkCreated) {
+                System.setProperty("boson.quiche.tmpdir", symlinkBase.toString());
+                RecordingLinker symlinkFallback = new RecordingLinker();
+                NativeLoader.loadLibrary(null, platform, symlinkFallback);
+                assertEquals(1, symlinkFallback.calls.size());
+                Path symlinkFallbackPath = Path.of(symlinkFallback.calls.get(0).substring("path:".length()));
+                assertFalse(symlinkFallbackPath.startsWith(tmpRoot),
+                        "Symlinked cache root must fall back to a private temp directory");
+            }
+            System.setProperty("boson.quiche.tmpdir", tmpRoot.toString());
+
             // A second classloader in the same JVM must fall back to an isolated copy
             // when the cached path is already loaded in another classloader.
             String expectedVersion = Quiche.version();

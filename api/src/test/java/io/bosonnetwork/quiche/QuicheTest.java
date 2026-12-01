@@ -84,9 +84,25 @@ class QuicheTest {
         assertEquals(QuicheError.BUFFER_TOO_SHORT,
                 assertThrows(QuicheException.class, () -> Quiche.putVarint(shortBuffer, 1000)).error());
         assertEquals(0, shortBuffer.position());
+        assertThrows(IllegalArgumentException.class,
+                () -> Quiche.putVarint(ByteBuffer.allocateDirect(8), 4611686018427387904L));
+        ByteBuffer emptyDirect = ByteBuffer.allocateDirect(0);
+        assertEquals(QuicheError.BUFFER_TOO_SHORT,
+                assertThrows(QuicheException.class, () -> Quiche.putVarint(emptyDirect, 0)).error());
+        assertEquals(QuicheError.BUFFER_TOO_SHORT,
+                assertThrows(QuicheException.class, () -> Quiche.getVarint(emptyDirect)).error());
+        ByteBuffer truncatedVarint = ByteBuffer.allocateDirect(1);
+        truncatedVarint.put((byte) 0x40).flip();
+        assertEquals(QuicheError.BUFFER_TOO_SHORT,
+                assertThrows(QuicheException.class, () -> Quiche.getVarint(truncatedVarint)).error());
+        assertEquals(0, truncatedVarint.position());
         assertThrows(QuicheException.class, () -> new Config(0xdeadbeefL));
 
         try (Config config = new Config()) {
+            assertThrows(NullPointerException.class, () -> config.loadCertChainFromPemFile(null));
+            assertThrows(NullPointerException.class, () -> config.setCcAlgorithm(null));
+            assertThrows(NullPointerException.class, () -> config.setApplicationProtos((byte[]) null));
+            assertThrows(NullPointerException.class, () -> config.setApplicationProtos((String[]) null));
             assertThrows(IllegalArgumentException.class, () -> config.setApplicationProtos(new byte[]{4, 1}));
             assertThrows(IllegalArgumentException.class, () -> config.setApplicationProtos(new byte[]{0}));
             assertThrows(IllegalArgumentException.class, () -> config.setStatelessResetToken(new byte[15]));
@@ -103,8 +119,13 @@ class QuicheTest {
         byte[] dcid = Pair.cid();
         byte[] next = Pair.cid();
         ByteBuffer packet = ByteBuffer.allocateDirect(1350);
+        assertEquals(QuicheError.BUFFER_TOO_SHORT,
+                assertThrows(QuicheException.class,
+                        () -> Quiche.negotiateVersion(scid, dcid, ByteBuffer.allocateDirect(4))).error());
         Quiche.negotiateVersion(scid, dcid, packet);
         packet.flip();
+        assertThrows(IllegalArgumentException.class, () -> Quiche.headerInfo(packet, -1));
+        assertThrows(IllegalArgumentException.class, () -> Quiche.headerInfo(packet, 21));
         PacketHeader header = Quiche.headerInfo(packet, 16);
         assertEquals(PacketType.VERSION_NEGOTIATION, header.type);
         assertEquals(0, header.version);
@@ -112,33 +133,66 @@ class QuicheTest {
         assertArrayEquals(scid, header.destinationId());
         packet.clear();
         byte[] token = {1, 2, 3};
+        assertEquals(QuicheError.BUFFER_TOO_SHORT,
+                assertThrows(QuicheException.class,
+                        () -> Quiche.retry(scid, dcid, next, token, 1, ByteBuffer.allocateDirect(4))).error());
         Quiche.retry(scid, dcid, next, token, 1, packet);
         packet.flip();
         header = Quiche.headerInfo(packet, 16);
         assertEquals(PacketType.RETRY, header.type);
         assertArrayEquals(next, header.sourceId());
         assertArrayEquals(token, header.token());
+
+        // Defensive-copy immutability on PacketHeader byte arrays.
+        byte[] srcCopy = header.sourceId();
+        byte[] dstCopy = header.destinationId();
+        byte[] tokCopy = header.token();
+        srcCopy[0] ^= 0x55;
+        dstCopy[0] ^= 0x55;
+        tokCopy[0] ^= 0x55;
+        assertArrayEquals(next, header.sourceId());
+        assertArrayEquals(scid, header.destinationId());
+        assertArrayEquals(token, header.token());
+
         ByteBuffer invalid = ByteBuffer.allocateDirect(1);
         invalid.put((byte) 0xff).flip();
         assertThrows(QuicheException.class, () -> Quiche.headerInfo(invalid, 16));
     }
 
     @Test
-    void configurationAndDisposal() {
-        Config config = new Config();
-        config.setCcAlgorithm(CongestionControlAlgorithm.RENO).setCcAlgorithm(CongestionControlAlgorithm.CUBIC)
-                .setCcAlgorithm(CongestionControlAlgorithm.BBR2_GCONGESTION).setCcAlgorithmName("cubic")
-                .setCurvesList("X25519:P-256").setInitialCongestionWindowPackets(12)
-                .setUncheckedCongestionWindow(64000).setMaxOutstandingSentPackets(22000).setAckDelayExponent(3)
-                .setMaxAckDelay(25).grease(false).discoverPmtu(true).setMaxAmplificationFactor(3).enableHystart(true)
-                .enablePacing(true).setEnableCubicIdleRestartFix(true).setMaxPacingRate(1000000)
-                .setMaxConnectionWindow(1000000).setMaxStreamWindow(100000).setDisableDcidReuse(true)
-                .setDisableActiveMigration(false).setTicketKey(new byte[48]);
-        config.close();
-        config.close();
-        assertTrue(config.isDisposed());
-        assertThrows(IllegalStateException.class, () -> config.verifyPeer(false));
-        assertThrows(IllegalStateException.class, () -> Connection.connect(null, Pair.cid(),
-                new java.net.InetSocketAddress("127.0.0.1", 1), new java.net.InetSocketAddress("127.0.0.1", 2), config));
+    void configurationAndDisposal() throws Exception {
+        java.nio.file.Path certDir = java.nio.file.Files.createTempDirectory("quiche-ca-dir-");
+        try {
+            Config config = new Config();
+            config.setCcAlgorithm(CongestionControlAlgorithm.RENO).setCcAlgorithm(CongestionControlAlgorithm.CUBIC)
+                    .setCcAlgorithm(CongestionControlAlgorithm.BBR2_GCONGESTION).setCcAlgorithmName("cubic")
+                    .setCurvesList("X25519:P-256").setInitialCongestionWindowPackets(12)
+                    .setUncheckedCongestionWindow(64000).setMaxOutstandingSentPackets(22000).setAckDelayExponent(3)
+                    .setMaxAckDelay(25).grease(false).discoverPmtu(true).setMaxAmplificationFactor(3).enableHystart(true)
+                    .enablePacing(true).setEnableCubicIdleRestartFix(true).setMaxPacingRate(1000000)
+                    .setMaxConnectionWindow(1000000).setMaxStreamWindow(100000).setDisableDcidReuse(true)
+                    .setDisableActiveMigration(false).setTicketKey(new byte[48])
+                    .logKeys().enableEarlyData().loadVerifyLocationsFromDirectory(certDir.toString());
+            config.close();
+            config.close();
+            assertTrue(config.isDisposed());
+            assertThrows(IllegalStateException.class, () -> config.verifyPeer(false));
+            assertThrows(IllegalStateException.class, () -> Connection.connect(null, Pair.cid(),
+                    new java.net.InetSocketAddress("127.0.0.1", 1), new java.net.InetSocketAddress("127.0.0.1", 2), config));
+        } finally {
+            java.nio.file.Files.deleteIfExists(certDir);
+        }
+    }
+
+    @Test
+    void enumFromCodeRejectsUnknownValues() {
+        assertThrows(IllegalArgumentException.class, () -> QuicheError.fromCode(Integer.MAX_VALUE));
+        assertThrows(IllegalArgumentException.class, () -> CongestionControlAlgorithm.fromCode(-999));
+        assertThrows(IllegalArgumentException.class, () -> Shutdown.fromCode(-999));
+        assertThrows(IllegalArgumentException.class, () -> PathEventType.fromCode(-999));
+        assertThrows(IllegalArgumentException.class, () -> PathState.fromCode(-999));
+        assertThrows(IllegalArgumentException.class, () -> PacketType.fromCode(-999));
+        assertThrows(IllegalArgumentException.class, () -> H3Error.fromCode(Integer.MAX_VALUE));
+        assertThrows(IllegalArgumentException.class, () -> H3EventType.fromCode(-999));
     }
 }

@@ -79,13 +79,29 @@ class DirectBufferTest {
             assertEquals((byte) 0x33, out.get(22));
             assertEquals((byte) 0x33, out.get(23 + payload.length));
 
-            // Zero-capacity direct buffers must remain valid for 0-length FIN writes.
-            assertEquals(0, pair.client.streamSend(4, ByteBuffer.allocateDirect(0), true));
+            // Zero-capacity direct buffers must remain valid across stream and datagram paths.
+            ByteBuffer zero = ByteBuffer.allocateDirect(0);
+            assertEquals(0, pair.client.streamSend(4, zero, true));
             pair.pump();
             StreamResult emptyFin = pair.server.streamRecv(4, out.clear());
             assertNotNull(emptyFin);
             assertEquals(0, emptyFin.bytes);
             assertTrue(emptyFin.fin);
+
+            // Open stream 8 and drain it, then verify 0-capacity streamRecv returns null (DONE).
+            assertEquals(1, pair.client.streamSend(8, Pair.data(new byte[]{9}), false));
+            pair.pump();
+            assertEquals(1, pair.server.streamRecv(8, out.clear()).bytes);
+            assertNull(pair.server.streamRecv(8, zero));
+
+            assertEquals(-1, pair.server.dgramRecv(zero));
+            pair.client.dgramSend(zero);
+            pair.pump();
+            assertEquals(0, pair.server.dgramRecv(zero));
+            pair.client.dgramSend(Pair.data(new byte[]{1, 2}));
+            pair.pump();
+            assertEquals(QuicheError.BUFFER_TOO_SHORT,
+                    assertThrows(QuicheException.class, () -> pair.server.dgramRecv(zero)).error());
         }
     }
 }

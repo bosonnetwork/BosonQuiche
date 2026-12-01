@@ -97,6 +97,51 @@ class PathAndTlsTest {
     }
 
     @Test
+    void sendOnPathAndRetireDcid() {
+        try (Pair pair = new Pair()) {
+            pair.handshake();
+            // Provide spare server SCIDs so the client can retire DCID sequence 0.
+            assertTrue(pair.server.newScid(Pair.cid(), new byte[16], false) > 0);
+            pair.pump();
+            assertTrue(pair.client.availableDcids() > 0);
+            pair.client.retireDcid(0);
+
+            ByteBuffer packet = ByteBuffer.allocateDirect(1350);
+            SendInfo explicit = pair.client.sendOnPath(packet, pair.clientAddress, pair.serverAddress);
+            assertNotNull(explicit);
+            assertEquals(pair.clientAddress, explicit.from);
+            assertEquals(pair.serverAddress, explicit.to);
+            packet.flip();
+            pair.server.recv(packet, new RecvInfo(explicit.from, explicit.to));
+            pair.pump();
+            assertTrue(pair.server.retiredScids() >= 1);
+
+            // Also cover partial-null sendOnPath overrides (from-only and to-only).
+            pair.client.streamSend(0, Pair.data(new byte[]{1}), false);
+            packet.clear();
+            SendInfo toOnly = pair.client.sendOnPath(packet, null, pair.serverAddress);
+            assertNotNull(toOnly);
+            assertEquals(pair.serverAddress, toOnly.to);
+            packet.flip();
+            pair.server.recv(packet, new RecvInfo(toOnly.from, toOnly.to));
+
+            pair.client.streamSend(0, Pair.data(new byte[]{2}), true);
+            packet.clear();
+            SendInfo fromOnly = pair.client.sendOnPath(packet, pair.clientAddress, null);
+            assertNotNull(fromOnly);
+            assertEquals(pair.clientAddress, fromOnly.from);
+            packet.flip();
+            pair.server.recv(packet, new RecvInfo(fromOnly.from, fromOnly.to));
+
+            ByteBuffer out = ByteBuffer.allocateDirect(16);
+            StreamResult received = pair.server.streamRecv(0, out);
+            assertNotNull(received);
+            assertTrue(received.fin);
+            assertArrayEquals(new byte[]{1, 2}, Pair.take(out));
+        }
+    }
+
+    @Test
     void keylogQlogSessionsAndNativeLogger() throws Exception {
         AtomicInteger logs = new AtomicInteger();
         Quiche.enableDebugLogging(line -> logs.incrementAndGet());

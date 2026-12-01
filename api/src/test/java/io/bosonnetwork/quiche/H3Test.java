@@ -114,6 +114,8 @@ class H3Test {
         assertEquals(1, priority.urgency);
         assertTrue(priority.incremental);
         assertThrows(IllegalArgumentException.class, () -> new H3Priority(8, false));
+        assertThrows(H3Exception.class, () -> H3Priority.parse("u=invalid".getBytes(StandardCharsets.US_ASCII)));
+        assertThrows(NullPointerException.class, () -> H3Priority.parse(null));
 
         try (Pair pair = new Pair("127.0.0.1", "h3", true); H3Config config = new H3Config()) {
             pair.handshake();
@@ -121,6 +123,91 @@ class H3Test {
             try (H3Connection connection = H3Connection.withTransport(pair.client, config)) {
                 pair.client.close();
                 assertThrows(IllegalStateException.class, connection::poll);
+            }
+        }
+    }
+
+    @Test
+    void sendResponseHeaderCopiesResetEventZeroBodyAndDisposal() {
+        byte[] customName = "x-custom".getBytes(StandardCharsets.US_ASCII);
+        byte[] customValue = "alpha".getBytes(StandardCharsets.US_ASCII);
+        H3Header custom = new H3Header(customName, customValue);
+        customName[0] = 'z';
+        customValue[0] = 'z';
+        assertEquals("x-custom", custom.nameAsString());
+        assertEquals("alpha", custom.valueAsString());
+        byte[] nameCopy = custom.name();
+        byte[] valueCopy = custom.value();
+        nameCopy[0] = 'q';
+        valueCopy[0] = 'q';
+        assertArrayEquals("x-custom".getBytes(StandardCharsets.US_ASCII), custom.name());
+        assertArrayEquals("alpha".getBytes(StandardCharsets.US_ASCII), custom.value());
+
+        try (Pair pair = new Pair("127.0.0.1", "h3", true); H3Config config = new H3Config()) {
+            pair.handshake();
+
+            try (H3Connection client = H3Connection.withTransport(pair.client, config);
+                    H3Connection server = H3Connection.withTransport(pair.server, config)) {
+                pair.pump();
+                assertNull(client.poll());
+                assertNull(server.poll());
+
+                // sendResponse (default priority) + zero-capacity sendBody FIN.
+                long reqId = client.sendRequest(new H3Header[]{new H3Header(":method", "GET"),
+                        new H3Header(":scheme", "https"), new H3Header(":authority", "localhost"),
+                        new H3Header(":path", "/simple"), custom}, false);
+                assertEquals(0, client.sendBody(reqId, ByteBuffer.allocateDirect(0), true));
+                pair.pump();
+
+                H3Event reqHeaders = server.poll();
+                assertNotNull(reqHeaders);
+                assertEquals(H3EventType.HEADERS, reqHeaders.type);
+                H3Header receivedCustom = reqHeaders.headers().stream()
+                        .filter(h -> h.nameAsString().equals("x-custom")).findFirst().orElseThrow();
+                byte[] recvVal = receivedCustom.value();
+                assertArrayEquals("alpha".getBytes(StandardCharsets.US_ASCII), recvVal);
+                recvVal[0] = 'x';
+                assertArrayEquals("alpha".getBytes(StandardCharsets.US_ASCII), receivedCustom.value());
+
+                H3Event next = server.poll();
+                assertNotNull(next);
+                if (next.type == H3EventType.DATA) {
+                    assertEquals(-1, server.recvBody(reqId, ByteBuffer.allocateDirect(0)));
+                    next = server.poll();
+                    assertNotNull(next);
+                }
+                assertEquals(H3EventType.FINISHED, next.type);
+
+                server.sendResponse(reqId, new H3Header[]{new H3Header(":status", "204")}, true);
+                pair.pump();
+
+                H3Event respHeaders = client.poll();
+                assertNotNull(respHeaders);
+                assertEquals(H3EventType.HEADERS, respHeaders.type);
+                assertTrue(respHeaders.headers().stream()
+                        .anyMatch(h -> h.nameAsString().equals(":status") && h.valueAsString().equals("204")));
+                H3Event respFinished = client.poll();
+                assertNotNull(respFinished);
+                assertEquals(H3EventType.FINISHED, respFinished.type);
+
+                // Resetting an active request stream produces H3EventType.RESET on the peer.
+                long resetId = client.sendRequest(new H3Header[]{new H3Header(":method", "POST"),
+                        new H3Header(":scheme", "https"), new H3Header(":authority", "localhost"),
+                        new H3Header(":path", "/abort")}, false);
+                pair.pump();
+                assertEquals(H3EventType.HEADERS, server.poll().type);
+                pair.client.streamShutdown(resetId, Shutdown.WRITE, 0x10c);
+                pair.pump();
+                H3Event resetEvent = server.poll();
+                assertNotNull(resetEvent);
+                assertEquals(H3EventType.RESET, resetEvent.type);
+                assertEquals(resetId, resetEvent.id);
+
+                // Disposal and double-close guard.
+                client.close();
+                client.close();
+                assertTrue(client.isDisposed());
+                assertThrows(IllegalStateException.class, client::poll);
             }
         }
     }
