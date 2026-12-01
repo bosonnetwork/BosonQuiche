@@ -1,76 +1,152 @@
-# Native builds
+# Native Builds
 
-One CMake project produces all six JNI libraries. Two entry points drive it:
+A single CMake project (`native/CMakeLists.txt`) compiles the Rust `quiche`
+static library (with BoringSSL) via Cargo and links the C JNI wrapper
+(`boson_quiche`) for all six targets.
 
-- **Maven** drives the **host** build directly. `native/pom.xml` runs `cmake --preset host-<platform>`, installs into `native/target/native-install`, and packages the host classifier JAR. `mvn package` / `mvn verify` / `mvn install` need no Python, no Docker, and no NDK.
-- **`native/scripts/build_native.py`** is thin cross-build glue that runs the same CMake project for any single target or `--all` six targets (using Docker for Linux and Windows, and the host toolchain for macOS and Android), verifies each binary's baseline and JNI exports, and stages the outputs into `.build/staged/`.
+- **Local host builds (`mvn package` / `mvn verify` / `mvn install`):**
+  `native/pom.xml` invokes CMake directly using the host preset and packages the
+  host classifier JAR. No Python, Docker, or Android NDK is needed.
+- **Cross-builds (`native/scripts/build_native.py`):** Thin Python glue that
+  drives the same CMake project for one target or `--all` six targets (natively
+  on the host for macOS/Android, inside Docker containers for Linux/Windows),
+  verifies each binary against its platform baseline and JNI exports, and stages
+  the outputs into `.build/staged/` for `mvn -Pdistribution` or `mvn -Pandroid`.
 
-Maven packages `.build/staged/` directly via standard Maven plugins (`maven-enforcer-plugin`, `maven-resources-plugin`, `maven-jar-plugin`) when `-Pdistribution` or `-Pandroid` is active: Maven never calls Python, and Python never packages JARs or AARs.
+## One-Time Toolchain Setup
 
-## Layout
+For cross-building all six targets (for example on Apple Silicon macOS):
 
-| Path | Role |
-| --- | --- |
-| `CMakeLists.txt` | The entire native build: resolves the pinned quiche source, drives Cargo for the static archive, compiles and links the JNI library, and installs the binary and `build-info.json` |
-| `CMakePresets.json` | One preset per target (`host-macos-arm64`, `host-linux-amd64/arm64`, `android-arm64`, `windows-amd64/arm64`) |
-| `platforms.json` | Single platform matrix (id, Rust triple, classifier, library name, machine type, JNI platform, baseline, Android ABI) |
-| `quiche.json` | Upstream pin: tag, archive SHA-256, header SHA-256, Cargo features |
-| `toolchains.json` | Minimum tool versions for `scripts/check_toolchain.py`, Docker image prefixes, Windows SDK/CRT selectors, Android API/NDK settings |
-| `cmake/` | Toolchain files, build-time helpers (`generate_macos_exports.cmake`), and templates (`Cargo.toml.in`, `build-info.json.in`) |
-| `src/main/c/` | JNI layer; `boson_quiche.c` includes `generated.inc` from `codegen/` |
-| `src/test/c/` | Isolated loader test fixtures compiled when `BOSON_TEST_NATIVES=ON` (`--test-natives`) |
-| `docker/` | `Dockerfile.linux` (AlmaLinux 8.10, glibc 2.28 baseline) and `Dockerfile.windows` (Ubuntu 24.04, LLVM 20, cargo-xwin) |
-| `scripts/` | Cross-build Python glue (`build_native.py`, `native_config.py`, `native_toolchains.py`, `buildlog.py`) |
-| `notices/` | Committed third-party license notices packaged into every JAR and AAR |
+1. Install the Rust `llvm-tools` component and Android target:
 
-## How cross-builds work
+   ```sh
+   rustup component add llvm-tools
+   rustup target add aarch64-linux-android
+   ```
 
-1. **Preflight (once):** Run `python3 scripts/check_toolchain.py --mode cross-build` to confirm local tools, NDK, and Docker images are installed. Build scripts do not repeat environment audits.
-2. **Upstream source:** `quiche-<tag>.tar.gz` is downloaded once into `.build/downloads/`, verified against `quiche.json`, and extracted to `.build/sources/quiche-<tag>/` (or supplied with `--source`).
-3. **CMake + Cargo:** Each target uses a persistent incremental build tree (`.build/native/<target>/` locally, or `/cache/build/<target>/` inside the named Docker volume `boson-quiche-<family>-cache-<arch>`). CMake drives `cargo [xwin] rustc --release --locked` and links `boson_quiche`.
-4. **Baseline & export check:** Right after CMake installs each binary, `build_native.py` verifies:
-   - Exact exported JNI symbols matching `api/src/main/java/io/bosonnetwork/quiche/Native.java`
-   - Embedded binding version matching `pom.xml`
-   - Architecture and baseline:
-     - Linux: `glibc <= 2.28`, static `libstdc++` and `libgcc`
-     - macOS: `arm64`, minimum deployment target `<= 11.0`
-     - Android: `aarch64`, 16 KB `PT_LOAD` alignment (`API 33`)
-     - Windows: PE32+ `amd64`/`arm64`, Windows 10 subsystem, static CRT
-5. **Staging:** Verified outputs land in a single layout consumed by Maven:
+2. Install an Android NDK at or above the minimum in `native/toolchains.json`
+   (via Android Studio / `sdkmanager`, or set `ANDROID_NDK_HOME`).
+
+3. Build the reusable Docker toolchain images:
+
+   ```sh
+   # On an amd64 Linux host, use --platform linux/amd64 and tag :windows-amd64.
+   docker buildx build --platform linux/arm64 -f native/docker/Dockerfile.windows \
+       -t boson-quiche-toolchain:windows-arm64 --load native/docker
+   docker buildx build --platform linux/arm64 -f native/docker/Dockerfile.linux \
+       -t boson-quiche-toolchain:linux-arm64 --load native/docker
+   docker buildx build --platform linux/amd64 -f native/docker/Dockerfile.linux \
+       -t boson-quiche-toolchain:linux-amd64 --load native/docker
+   ```
+
+4. Confirm everything is in place:
+
+   ```sh
+   python3 scripts/check_toolchain.py --mode cross-build
+   ```
+
+## Cross-Build Commands
+
+```sh
+# Build all six targets (also stages host loader fixtures for `mvn -Pdistribution verify`)
+python3 native/scripts/build_native.py --all
+
+# Build a single target
+python3 native/scripts/build_native.py --target macos-arm64
+python3 native/scripts/build_native.py --target android-arm64
+python3 native/scripts/build_native.py --target linux-arm64 --linux-docker
+python3 native/scripts/build_native.py --target linux-amd64 --linux-docker
+python3 native/scripts/build_native.py --target windows-amd64
+python3 native/scripts/build_native.py --target windows-arm64
+
+# Use an existing local quiche checkout instead of downloading the tarball
+python3 native/scripts/build_native.py --all --source /absolute/path/to/quiche
+
+# Build isolated loader test fixtures alongside a single target
+python3 native/scripts/build_native.py --target macos-arm64 --test-natives
+```
+
+You can also invoke CMake directly without Maven or Python for host development:
+
+```sh
+cd native
+cmake --preset host-macos-arm64 -DBOSON_BINDING_ABI=1 -DBOSON_BINDING_VERSION=0.30.1.1-SNAPSHOT
+cmake --build target/cmake --parallel 4
+```
+
+## Baseline and Export Verification
+
+Immediately after CMake installs each binary, `build_native.py` verifies:
+
+- **JNI exports:** exact match against `static native` declarations in
+  `api/src/main/java/io/bosonnetwork/quiche/Native.java` plus `JNI_OnLoad` and
+  `JNI_OnUnload` (no leaked quiche/BoringSSL symbols).
+- **Binding version:** the compiled binary embeds the version from `pom.xml`.
+- **Architecture and platform baseline:**
+  - **Linux (`linux-amd64`, `linux-arm64`):** ELF64 `x86_64`/`aarch64`, max
+    `GLIBC_*` symbol `<= 2.28`, statically linked `libstdc++` and `libgcc`,
+    stripped release binary.
+  - **macOS (`macos-arm64`):** Mach-O `arm64`, minimum deployment target
+    `<= 11.0`.
+  - **Android (`android-arm64`):** ELF64 `aarch64`, `PT_LOAD` segment alignment
+    `>= 16 KB` (`API 33`), stripped release binary.
+  - **Windows (`windows-amd64`, `windows-arm64`):** PE32+ `amd64`/`arm64`,
+    Windows 10 OS/subsystem baseline, static CRT (no dynamic `vcruntime`,
+    `ucrtbase`, or `msvcp` imports).
+
+## Staging Layout and Caches
+
+Verified cross-build outputs are staged in a flat layout consumed directly by
+Maven (`-Pdistribution` and `-Pandroid`, overrideable via `-Dnative.staged.dir`):
 
 ```text
 .build/staged/
-  native/<classifier>/<library>
-  native/<classifier>/build-info.json
-  android/arm64-v8a/libboson_quiche.so
-  android/build-info.json
+  native/
+    linux-x86_64/libboson_quiche.so
+    linux-aarch64/libboson_quiche.so
+    macos-aarch64/libboson_quiche.dylib
+    windows-x86_64/boson_quiche.dll
+    windows-aarch64/boson_quiche.dll
+  android/
+    arm64-v8a/libboson_quiche.so
   test-libraries/
 ```
 
-## Commands
+Incremental build trees and caches:
+
+| Location | Contents |
+| --- | --- |
+| `.build/downloads/`, `.build/sources/` | Cached upstream quiche archive and extracted source |
+| `.build/cache/` | Host Cargo home cache |
+| `.build/native/<target>/` | Incremental local build/install tree (or exported Docker install tree) |
+| `.build/staged/` | Verified binaries ready for Maven packaging |
+| Docker volumes `boson-quiche-{linux,windows}-cache-{arm64,amd64}` | Persistent Cargo, CMake, and Windows xwin SDK caches for container builds |
+
+`rm -rf .build` safely resets all local generated files without deleting Docker
+volumes. To reset a Docker build cache volume, run `docker volume rm <volume>`.
+
+## Directory Layout
+
+| Path | Role |
+| --- | --- |
+| `CMakeLists.txt` | Full native build (source download/check, Cargo `quiche_ffi`, JNI library, install layout) |
+| `CMakePresets.json` | Target presets (`host-macos-arm64`, `host-linux-amd64/arm64`, `android-arm64`, `windows-amd64/arm64`) |
+| `platforms.json` | Single platform matrix shared by CMake and Python |
+| `quiche.json` | Pinned upstream quiche tag, archive/header SHA-256, and Cargo features |
+| `toolchains.json` | Minimum tool versions for `check_toolchain.py`, Docker image prefixes, Windows SDK/CRT selectors, Android API/NDK settings |
+| `Cargo.lock` | Locked Rust dependency graph |
+| `cmake/` | Android toolchain file, macOS export-list script, and templates (`Cargo.toml.in`, `build-info.json.in`) |
+| `docker/` | `Dockerfile.linux` (AlmaLinux 8.10, glibc 2.28) and `Dockerfile.windows` (Ubuntu 24.04, LLVM 20, cargo-xwin) |
+| `src/main/c/` | JNI C implementation (`boson_quiche.c`, `h3.inc`, `logging.inc`, generated `generated.inc`) |
+| `src/test/c/` | Isolated loader test fixtures compiled when `--test-natives` is set |
+| `scripts/` | Cross-build glue (`build_native.py`, `native_config.py`, `native_toolchains.py`, `buildlog.py`) |
+| `notices/` | Committed third-party license notices packaged into JARs and AAR |
+
+## Maintenance (Upstream `quiche` Bumps)
+
+After updating `native/quiche.json`, `codegen/quiche.h`, and `pom.xml`:
 
 ```sh
-python3 native/scripts/build_native.py --target macos-arm64          # one target
-python3 native/scripts/build_native.py --target linux-arm64 --linux-docker
-python3 native/scripts/build_native.py --target android-arm64
-python3 native/scripts/build_native.py --all                         # all six targets
-python3 native/scripts/build_native.py --update-lock                 # refresh native/Cargo.lock
-python3 native/scripts/build_native.py --update-notices              # refresh native/notices/
+python3 native/scripts/build_native.py --update-lock     # refresh native/Cargo.lock
+python3 native/scripts/build_native.py --update-notices  # refresh native/notices/
 ```
-
-## Caches and cleanup
-
-| Location | Content |
-| --- | --- |
-| `.build/downloads`, `.build/sources` | Cached upstream quiche archive and extracted source |
-| `.build/cache` | Host Cargo home directories |
-| `.build/native/<target>` | Incremental build/install tree (or exported Docker install tree) |
-| `.build/staged` | Staged native binaries and host loader test fixtures for Maven |
-
-`rm -rf .build` discards local build outputs safely without affecting Docker cache volumes (`boson-quiche-linux-cache-arm64`, `boson-quiche-linux-cache-amd64`, `boson-quiche-windows-cache-<host-arch>`).
-
-## Related
-
-- [`codegen/README.md`](../codegen/README.md) - offline API code generation.
-- [`../README.md`](../README.md) - project overview and build instructions.
-- [`../RELEASING.md`](../RELEASING.md) - multi-platform distribution and Maven Central deployment.

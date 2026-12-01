@@ -1,51 +1,77 @@
 # Releasing BosonQuiche
 
-BosonQuiche uses a four-stage build workflow with strict tool boundaries:
+BosonQuiche releases follow a straightforward four-stage pipeline:
 
-1. **Code Generation (offline):** `python3 codegen/generate_api.py` (only when bumping upstream `quiche`).
-2. **JNI Build (CMake + Python cross-build glue):** `python3 native/scripts/build_native.py --all` cross-builds all six targets into `.build/staged/` and checks each binary against its platform baseline (`glibc 2.28`, `macOS 11`, `Android API 33` with 16 KB alignment, `Windows 10` with static CRT) and exported JNI symbols.
-3. **Java Build (Maven):** `mvn -Pdistribution install` packages and verifies all four modules (15 artifacts: 4 POMs, API JAR/sources/JavaDoc, 5 desktop classifier JARs, Android AAR/sources/JavaDoc) and installs them into the local Maven repository.
-4. **Deploy (Maven):** `mvn -Pdistribution deploy` signs the full distribution with GPG and uploads one deployment to Maven Central (`autoPublish=false`, `waitUntil=validated`).
+1. **Code Generation (offline, only on upstream `quiche` bumps):** `python3 codegen/generate_api.py`
+2. **Native Cross-Build (CMake + Python glue):** `python3 native/scripts/build_native.py --all`
+3. **Distribution Verification & Local Install (Maven):** `mvn -Pdistribution install`
+4. **Deploy to Maven Central (Maven):** `mvn -Pdistribution deploy`
+
+Maven handles Java compilation, host JNI testing (`-Xcheck:jni`), packaging of
+all 15 artifacts (4 POMs, API JAR/sources/JavaDoc, 5 desktop classifier JARs,
+and Android AAR/sources/JavaDoc), GPG signing, and Central Portal upload with no
+Python callbacks.
 
 ## Prerequisites
 
-Use Maven 3.9.2+ for Central Portal publishing, a configured GPG signing key, and a `central` server entry in `~/.m2/settings.xml`.
+- **Maven 3.9.2+** (required by `central-publishing-maven-plugin`)
+- A configured **GPG signing key**
+- A `central` server entry in `~/.m2/settings.xml` (for `deploy`)
+- Cross-build toolchains installed (Docker images for Linux/Windows, Android NDK,
+  Rust `aarch64-linux-android` target and `llvm-tools`). See
+  [native/README.md](native/README.md#one-time-toolchain-setup) for setup commands.
 
-Verify the cross-build environment once before building:
+Check that everything is ready before starting:
 
 ```sh
 python3 scripts/check_toolchain.py --mode cross-build
 ```
 
-`check_toolchain.py` only reports; it never installs tools. See [README.md](README.md) for Docker image and NDK setup commands.
+`check_toolchain.py` only inspects the machine and reports missing items; it
+never installs anything.
 
-## Release steps
+## Release Steps
 
 ### 1. Set the release version
 
-For upstream quiche `0.30.1`, binding releases use `0.30.1.1`, `0.30.1.2`, etc. Update the version in the root `pom.xml` and the `<parent><version>` in `native/pom.xml`, `api/pom.xml`, and `android/pom.xml` (for example with `mvn versions:set -DnewVersion=0.30.1.1 -DgenerateBackupPoms=false`).
+Versions use `<quiche-version>.<release>` (for example `0.30.1.1`). Update the
+version in all four POMs (`pom.xml`, `native/pom.xml`, `api/pom.xml`,
+`android/pom.xml`):
 
-Keep `quiche.version` aligned with `native/quiche.json`, and leave `quiche.binding.abi` unchanged unless the JNI contract changes. Because native libraries embed the binding version, rebuild the native targets after changing the version.
+```sh
+mvn versions:set -DnewVersion=0.30.1.1 -DgenerateBackupPoms=false
+```
 
-### 2. Cross-build all six native targets
+Keep `quiche.version` aligned with `native/quiche.json`, and only increment
+`quiche.binding.abi` when the JNI binary contract changes.
+
+### 2. Cross-build all six native libraries
+
+Because the binding version is compiled into every native library, always build
+after setting the release version:
 
 ```sh
 python3 native/scripts/build_native.py --all
 ```
 
-This builds `linux-amd64`, `linux-arm64`, `macos-arm64`, `android-arm64`, `windows-amd64`, and `windows-arm64` via CMake (using Docker for Linux and Windows, and the local host toolchain for macOS and Android), verifies each binary's architecture, exported JNI symbols, embedded binding version, and platform baseline, and stages the outputs under `.build/staged/`.
+This builds all six targets (`linux-amd64`, `linux-arm64`, `macos-arm64`,
+`android-arm64`, `windows-amd64`, `windows-arm64`), checks each binary's
+architecture, exported JNI symbols, embedded binding version, and target
+baseline (`glibc 2.28`, `macOS 11.0`, `Android API 33` with 16 KB alignment,
+`Windows 10` with static CRT), and stages the outputs under `.build/staged/`.
 
-### 3. Local install or dry-run bundle (optional)
+### 3. Verify locally (optional)
 
-Install the complete distribution into `~/.m2/repository` for local consumer testing:
+Install the full distribution into `~/.m2/repository` to test with downstream
+projects:
 
 ```sh
 mvn -Pdistribution install
 ```
 
-Pass `-Dgpg.skip=true` if you want an unsigned local install without GPG.
+Add `-Dgpg.skip=true` for an unsigned local install without GPG.
 
-To rehearse GPG signing and Maven Central bundle assembly without uploading:
+To rehearse GPG signing and inspect the Maven Central bundle without uploading:
 
 ```sh
 mvn -Pdistribution deploy -Dcentral.skipUpload=true
@@ -59,8 +85,17 @@ This writes the signed bundle to `target/central-publishing/central-bundle.zip`.
 mvn -Pdistribution deploy
 ```
 
-Maven runs the full four-module build, executes the host JNI test suite with `-Xcheck:jni`, builds strict JavaDoc and sources, signs all artifacts with GPG, and uploads one deployment to the [Central Portal](https://central.sonatype.com/publishing/deployments). Because `autoPublish` is `false`, finish publication manually in the Portal after reviewing the validated deployment.
+Maven builds all four modules, runs the host JNI test suite with `-Xcheck:jni`,
+generates strict JavaDoc and source archives, signs all artifacts with GPG, and
+uploads one deployment to the
+[Central Portal](https://central.sonatype.com/publishing/deployments).
 
-### 5. Bump back to the next `-SNAPSHOT`
+Because `autoPublish` is set to `false` and `waitUntil` is `validated`, review
+the validated deployment in the Central Portal and click **Publish** to release.
 
-After tagging and releasing, advance the POM versions to the next `-SNAPSHOT` (for example `0.30.1.2-SNAPSHOT`).
+### 5. Tag and bump to the next `-SNAPSHOT`
+
+```sh
+git tag -a v0.30.1.1 -m "Release 0.30.1.1"
+mvn versions:set -DnewVersion=0.30.1.2-SNAPSHOT -DgenerateBackupPoms=false
+```
