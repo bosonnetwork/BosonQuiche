@@ -33,12 +33,12 @@ platform(s). Multiple desktop classifiers can coexist on the same classpath.
 <dependency>
     <groupId>io.bosonnetwork</groupId>
     <artifactId>boson-quiche</artifactId>
-    <version>0.30.1.1-SNAPSHOT</version>
+    <version>0.30.1.1</version>
 </dependency>
 <dependency>
     <groupId>io.bosonnetwork</groupId>
     <artifactId>boson-quiche-native</artifactId>
-    <version>0.30.1.1-SNAPSHOT</version>
+    <version>0.30.1.1</version>
     <classifier>macos-aarch64</classifier>
     <scope>runtime</scope>
 </dependency>
@@ -51,7 +51,7 @@ JNI entry points, and pulls in `boson-quiche` transitively:
 
 ```groovy
 dependencies {
-    implementation 'io.bosonnetwork:boson-quiche-android:0.30.1.1-SNAPSHOT'
+    implementation 'io.bosonnetwork:boson-quiche-android:0.30.1.1'
 }
 ```
 
