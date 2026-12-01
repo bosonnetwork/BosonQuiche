@@ -301,15 +301,8 @@
         </profile>
         <profile>
             <id>distribution</id>
-            <activation>
-                <property>
-                    <name>release.directory</name>
-                </property>
-            </activation>
             <properties>
-                <!-- Packaging comes from validated staged inputs, not the host
-                     build; the host build still runs so the JNI tests and the
-                     loader fixtures are available. -->
+                <native.skip>true</native.skip>
                 <native.skipIfEmpty>false</native.skipIfEmpty>
             </properties>
             <build>
@@ -322,15 +315,26 @@
                                 <id>require-host-native-library</id>
                                 <phase>none</phase>
                             </execution>
-                        </executions>
-                    </plugin>
-                    <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-clean-plugin</artifactId>
-                        <executions>
                             <execution>
-                                <id>clean-native-resources</id>
-                                <phase>none</phase>
+                                <id>require-staged-desktop-natives</id>
+                                <phase>validate</phase>
+                                <goals>
+                                    <goal>enforce</goal>
+                                </goals>
+                                <configuration>
+                                    <rules>
+                                        <requireFilesExist>
+                                            <message>Missing staged desktop JNI libraries under ${native.staged.dir}. Run: python3 native/scripts/build_native.py --all</message>
+                                            <files>
+                                                <file>${native.staged.dir}/native/linux-x86_64/libboson_quiche.so</file>
+                                                <file>${native.staged.dir}/native/linux-aarch64/libboson_quiche.so</file>
+                                                <file>${native.staged.dir}/native/macos-aarch64/libboson_quiche.dylib</file>
+                                                <file>${native.staged.dir}/native/windows-x86_64/boson_quiche.dll</file>
+                                                <file>${native.staged.dir}/native/windows-aarch64/boson_quiche.dll</file>
+                                            </files>
+                                        </requireFilesExist>
+                                    </rules>
+                                </configuration>
                             </execution>
                         </executions>
                     </plugin>
@@ -346,28 +350,169 @@
                                 <id>host-native-notices</id>
                                 <phase>none</phase>
                             </execution>
-                        </executions>
-                    </plugin>
-                    <plugin>
-                        <groupId>org.codehaus.mojo</groupId>
-                        <artifactId>exec-maven-plugin</artifactId>
-                        <executions>
                             <execution>
-                                <id>prepare-native-resources</id>
+                                <id>staged-linux-x86_64</id>
                                 <phase>prepare-package</phase>
                                 <goals>
-                                    <goal>exec</goal>
+                                    <goal>copy-resources</goal>
                                 </goals>
                                 <configuration>
-                                    <executable>python3</executable>
-                                    <arguments>
-                                        <argument>${project.basedir}/scripts/package_artifacts.py</argument>
-                                        <argument>desktop</argument>
-                                        <argument>--output</argument>
-                                        <argument>${project.build.directory}/native-resources</argument>
-                                        <argument>--distribution</argument>
-                                        <argument>true</argument>
-                                    </arguments>
+                                    <outputDirectory>${project.build.directory}/native-resources/linux-x86_64</outputDirectory>
+                                    <resources>
+                                        <resource>
+                                            <directory>${native.staged.dir}</directory>
+                                            <includes>
+                                                <include>native/linux-x86_64/**</include>
+                                            </includes>
+                                        </resource>
+                                        <resource>
+                                            <directory>${project.basedir}/notices</directory>
+                                            <targetPath>META-INF/boson-quiche-native/linux-x86_64/licenses</targetPath>
+                                            <excludes>
+                                                <exclude>notices.json</exclude>
+                                            </excludes>
+                                        </resource>
+                                        <resource>
+                                            <directory>${project.basedir}/..</directory>
+                                            <targetPath>META-INF/boson-quiche-native/linux-x86_64</targetPath>
+                                            <includes>
+                                                <include>LICENSE</include>
+                                                <include>NOTICE</include>
+                                            </includes>
+                                        </resource>
+                                    </resources>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>staged-linux-aarch64</id>
+                                <phase>prepare-package</phase>
+                                <goals>
+                                    <goal>copy-resources</goal>
+                                </goals>
+                                <configuration>
+                                    <outputDirectory>${project.build.directory}/native-resources/linux-aarch64</outputDirectory>
+                                    <resources>
+                                        <resource>
+                                            <directory>${native.staged.dir}</directory>
+                                            <includes>
+                                                <include>native/linux-aarch64/**</include>
+                                            </includes>
+                                        </resource>
+                                        <resource>
+                                            <directory>${project.basedir}/notices</directory>
+                                            <targetPath>META-INF/boson-quiche-native/linux-aarch64/licenses</targetPath>
+                                            <excludes>
+                                                <exclude>notices.json</exclude>
+                                            </excludes>
+                                        </resource>
+                                        <resource>
+                                            <directory>${project.basedir}/..</directory>
+                                            <targetPath>META-INF/boson-quiche-native/linux-aarch64</targetPath>
+                                            <includes>
+                                                <include>LICENSE</include>
+                                                <include>NOTICE</include>
+                                            </includes>
+                                        </resource>
+                                    </resources>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>staged-macos-aarch64</id>
+                                <phase>prepare-package</phase>
+                                <goals>
+                                    <goal>copy-resources</goal>
+                                </goals>
+                                <configuration>
+                                    <outputDirectory>${project.build.directory}/native-resources/macos-aarch64</outputDirectory>
+                                    <resources>
+                                        <resource>
+                                            <directory>${native.staged.dir}</directory>
+                                            <includes>
+                                                <include>native/macos-aarch64/**</include>
+                                            </includes>
+                                        </resource>
+                                        <resource>
+                                            <directory>${project.basedir}/notices</directory>
+                                            <targetPath>META-INF/boson-quiche-native/macos-aarch64/licenses</targetPath>
+                                            <excludes>
+                                                <exclude>notices.json</exclude>
+                                            </excludes>
+                                        </resource>
+                                        <resource>
+                                            <directory>${project.basedir}/..</directory>
+                                            <targetPath>META-INF/boson-quiche-native/macos-aarch64</targetPath>
+                                            <includes>
+                                                <include>LICENSE</include>
+                                                <include>NOTICE</include>
+                                            </includes>
+                                        </resource>
+                                    </resources>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>staged-windows-x86_64</id>
+                                <phase>prepare-package</phase>
+                                <goals>
+                                    <goal>copy-resources</goal>
+                                </goals>
+                                <configuration>
+                                    <outputDirectory>${project.build.directory}/native-resources/windows-x86_64</outputDirectory>
+                                    <resources>
+                                        <resource>
+                                            <directory>${native.staged.dir}</directory>
+                                            <includes>
+                                                <include>native/windows-x86_64/**</include>
+                                            </includes>
+                                        </resource>
+                                        <resource>
+                                            <directory>${project.basedir}/notices</directory>
+                                            <targetPath>META-INF/boson-quiche-native/windows-x86_64/licenses</targetPath>
+                                            <excludes>
+                                                <exclude>notices.json</exclude>
+                                            </excludes>
+                                        </resource>
+                                        <resource>
+                                            <directory>${project.basedir}/..</directory>
+                                            <targetPath>META-INF/boson-quiche-native/windows-x86_64</targetPath>
+                                            <includes>
+                                                <include>LICENSE</include>
+                                                <include>NOTICE</include>
+                                            </includes>
+                                        </resource>
+                                    </resources>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>staged-windows-aarch64</id>
+                                <phase>prepare-package</phase>
+                                <goals>
+                                    <goal>copy-resources</goal>
+                                </goals>
+                                <configuration>
+                                    <outputDirectory>${project.build.directory}/native-resources/windows-aarch64</outputDirectory>
+                                    <resources>
+                                        <resource>
+                                            <directory>${native.staged.dir}</directory>
+                                            <includes>
+                                                <include>native/windows-aarch64/**</include>
+                                            </includes>
+                                        </resource>
+                                        <resource>
+                                            <directory>${project.basedir}/notices</directory>
+                                            <targetPath>META-INF/boson-quiche-native/windows-aarch64/licenses</targetPath>
+                                            <excludes>
+                                                <exclude>notices.json</exclude>
+                                            </excludes>
+                                        </resource>
+                                        <resource>
+                                            <directory>${project.basedir}/..</directory>
+                                            <targetPath>META-INF/boson-quiche-native/windows-aarch64</targetPath>
+                                            <includes>
+                                                <include>LICENSE</include>
+                                                <include>NOTICE</include>
+                                            </includes>
+                                        </resource>
+                                    </resources>
                                 </configuration>
                             </execution>
                         </executions>

@@ -239,7 +239,7 @@ if(NOT QUICHE_ARCHIVE)
     endif()
 
     add_custom_target(quiche_ffi ALL
-        COMMAND "${CMAKE_COMMAND}" -E env ${boson_cargo_env}
+        COMMAND "${CMAKE_COMMAND}" -E env --unset=MAKEFLAGS --unset=MFLAGS --unset=CARGO_MAKEFLAGS ${boson_cargo_env}
                 "${CARGO_EXECUTABLE}" ${BOSON_CARGO_SUBCOMMAND} rustc --release --locked --target "${RUST_TARGET}"
                 --manifest-path "${boson_driver}/Cargo.toml" -- --print=native-static-libs
         BYPRODUCTS "${boson_rust_archive}"
@@ -392,7 +392,8 @@ else()
         file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/jni.exports"
             "{ global: JNI_OnLoad; JNI_OnUnload; Java_io_bosonnetwork_quiche_Native_*; local: *; };\n")
         target_link_options(boson_quiche PRIVATE
-            "-Wl,--version-script=${CMAKE_CURRENT_BINARY_DIR}/jni.exports" "-Wl,-z,defs")
+            "-Wl,--version-script=${CMAKE_CURRENT_BINARY_DIR}/jni.exports" "-Wl,-z,defs"
+            "-Wl,--gc-sections" "-Wl,--strip-all")
         if(ANDROID)
             target_link_libraries(boson_quiche PRIVATE c++_static c++abi log dl m)
             target_link_options(boson_quiche PRIVATE "-Wl,-z,max-page-size=16384")

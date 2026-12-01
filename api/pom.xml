@@ -60,7 +60,7 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <argLine>-Xcheck:jni -Dboson.quiche.test.libraries=${maven.multiModuleProjectDirectory}/native/target/native-install/test-libraries</argLine>
+                    <argLine>-Xcheck:jni -Dboson.quiche.test.libraries=${native.test.libraries}</argLine>
                 </configuration>
             </plugin>
             <plugin>

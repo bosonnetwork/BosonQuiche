@@ -35,3 +35,4 @@ quiche = { path = "@QUICHE_SOURCE@/quiche", features = [@boson_features_toml@] }
 
 [profile.release]
 debug = false
+strip = "debuginfo"

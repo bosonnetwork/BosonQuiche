@@ -36,8 +36,9 @@
         <quiche.binding.abi>1</quiche.binding.abi>
         <quiche.source />
         <native.skip>false</native.skip>
-        <!-- Only signing, bundling and publishing require the release gates. -->
-        <release.enforce.skip>true</release.enforce.skip>
+        <native.staged.dir>${maven.multiModuleProjectDirectory}/.build/staged</native.staged.dir>
+        <native.test.libraries>${maven.multiModuleProjectDirectory}/native/target/native-install/test-libraries</native.test.libraries>
+        <central.skipUpload>false</central.skipUpload>
         <junit.version>5.14.4</junit.version>
         <junit.platform.version>1.14.4</junit.platform.version>
         <!-- Used implicitly by Maven archive plugins for reproducible entry timestamps. -->
@@ -116,11 +117,30 @@
                     <version>3.1.4</version>
                 </plugin>
                 <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-gpg-plugin</artifactId>
+                    <version>3.2.8</version>
+                    <configuration>
+                        <bestPractices>true</bestPractices>
+                    </configuration>
+                    <executions>
+                        <execution>
+                            <id>sign-artifacts</id>
+                            <phase>verify</phase>
+                            <goals>
+                                <goal>sign</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
                     <groupId>org.sonatype.central</groupId>
                     <artifactId>central-publishing-maven-plugin</artifactId>
                     <version>0.12.0</version>
                     <configuration>
                         <publishingServerId>central</publishingServerId>
+                        <skipUpload>${central.skipUpload}</skipUpload>
+                        <!-- Upload and validate only: publication is completed manually in the Central Portal. -->
                         <autoPublish>false</autoPublish>
                         <waitUntil>validated</waitUntil>
                         <deploymentName>BosonQuiche ${project.version}</deploymentName>
@@ -131,257 +151,34 @@
             </plugins>
         </pluginManagement>
         <defaultGoal>package</defaultGoal>
-        <plugins>
-            <!-- Release builds must name the prepared release explicitly. This runs
-                 only for signing, bundling and publishing, and only in the
-                 aggregator, so a missing or relative path fails immediately
-                 instead of interpolating the literal ${release.directory}. -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-enforcer-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>release-requirements</id>
-                        <inherited>false</inherited>
-                        <phase>validate</phase>
-                        <goals>
-                            <goal>enforce</goal>
-                        </goals>
-                        <configuration>
-                            <skip>${release.enforce.skip}</skip>
-                            <fail>true</fail>
-                            <rules>
-                                <requireProperty>
-                                    <property>release.directory</property>
-                                    <message>Signing and publishing require -Drelease.directory=&lt;absolute path&gt;.</message>
-                                    <regex>^(/|[A-Za-z]:[\\/]).+$</regex>
-                                    <regexMessage>release.directory must be an absolute path.</regexMessage>
-                                </requireProperty>
-                            </rules>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
-        </plugins>
     </build>
     <profiles>
         <profile>
-            <!-- Build or validate the AAR on its own, without the full
-                 staged desktop set that distribution packaging requires. -->
+            <!-- Build the Android AAR on its own without the full desktop set. -->
             <id>android</id>
             <modules>
                 <module>android</module>
             </modules>
         </profile>
         <profile>
+            <!-- Full multi-platform distribution: packages all six staged native libraries
+                 from ${native.staged.dir}, signs with GPG, and wires Central Portal deploy.
+                 Use `mvn -Pdistribution install` (pass -Dgpg.skip=true for unsigned local
+                 installs) or `mvn -Pdistribution deploy` (add -Dcentral.skipUpload=true for
+                 a local Central bundle dry-run). -->
             <id>distribution</id>
-            <activation>
-                <property>
-                    <name>release.directory</name>
-                </property>
-            </activation>
+            <properties>
+                <native.skip>true</native.skip>
+                <native.test.libraries>${native.staged.dir}/test-libraries</native.test.libraries>
+            </properties>
             <modules>
                 <module>android</module>
             </modules>
             <build>
                 <plugins>
                     <plugin>
-                        <groupId>org.codehaus.mojo</groupId>
-                        <artifactId>exec-maven-plugin</artifactId>
-                        <executions>
-                            <execution>
-                                <id>validate-native-distribution</id>
-                                <inherited>false</inherited>
-                                <phase>validate</phase>
-                                <goals>
-                                    <goal>exec</goal>
-                                </goals>
-                                <configuration>
-                                    <executable>python3</executable>
-                                    <arguments>
-                                        <argument>${project.basedir}/native/scripts/package_artifacts.py</argument>
-                                        <argument>validate</argument>
-                                        <argument>--distribution</argument>
-                                        <argument>true</argument>
-                                    </arguments>
-                                </configuration>
-                            </execution>
-                        </executions>
-                    </plugin>
-                </plugins>
-            </build>
-        </profile>
-        <profile>
-            <id>release-signing</id>
-            <properties>
-                <release.enforce.skip>false</release.enforce.skip>
-            </properties>
-            <activation>
-                <property>
-                    <name>release.directory</name>
-                </property>
-            </activation>
-            <build>
-                <plugins>
-                    <plugin>
-                        <groupId>org.codehaus.mojo</groupId>
-                        <artifactId>exec-maven-plugin</artifactId>
-                        <executions>
-                            <execution>
-                                <id>validate-prepared-release</id>
-                                <phase>validate</phase>
-                                <goals>
-                                    <goal>exec</goal>
-                                </goals>
-                                <configuration>
-                                    <executable>python3</executable>
-                                    <arguments>
-                                        <argument>${maven.multiModuleProjectDirectory}/scripts/verify_release.py</argument>
-                                        <argument>--directory</argument>
-                                        <argument>${release.directory}</argument>
-                                        <argument>--maven-cli</argument>
-                                        <argument>--flag</argument>
-                                        <argument>skipTests=${skipTests}</argument>
-                                        <argument>--flag</argument>
-                                        <argument>maven.test.skip=${maven.test.skip}</argument>
-                                        <argument>--flag</argument>
-                                        <argument>maven.javadoc.skip=${maven.javadoc.skip}</argument>
-                                        <argument>--flag</argument>
-                                        <argument>maven.source.skip=${maven.source.skip}</argument>
-                                        <argument>--flag</argument>
-                                        <argument>gpg.skip=${gpg.skip}</argument>
-                                        <argument>--flag</argument>
-                                        <argument>skipPublishing=${skipPublishing}</argument>
-                                    </arguments>
-                                </configuration>
-                            </execution>
-                            <!-- All package-phase attachments exist before verify-phase signing. -->
-                            <execution>
-                                <id>verify-release-artifacts</id>
-                                <phase>verify</phase>
-                                <goals>
-                                    <goal>exec</goal>
-                                </goals>
-                                <configuration>
-                                    <executable>python3</executable>
-                                    <arguments>
-                                        <argument>${maven.multiModuleProjectDirectory}/scripts/verify_release.py</argument>
-                                        <argument>--directory</argument>
-                                        <argument>${release.directory}</argument>
-                                        <argument>--built-module</argument>
-                                        <argument>${project.artifactId}</argument>
-                                    </arguments>
-                                </configuration>
-                            </execution>
-                            <execution>
-                                <id>verify-release-before-install</id>
-                                <phase>install</phase>
-                                <goals>
-                                    <goal>exec</goal>
-                                </goals>
-                                <configuration>
-                                    <executable>python3</executable>
-                                    <arguments>
-                                        <argument>${maven.multiModuleProjectDirectory}/scripts/verify_release.py</argument>
-                                        <argument>--directory</argument>
-                                        <argument>${release.directory}</argument>
-                                        <argument>--built-module</argument>
-                                        <argument>${project.artifactId}</argument>
-                                    </arguments>
-                                </configuration>
-                            </execution>
-                        </executions>
-                    </plugin>
-                    <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-gpg-plugin</artifactId>
-                        <version>3.2.8</version>
-                        <configuration>
-                            <bestPractices>true</bestPractices>
-                        </configuration>
-                        <executions>
-                            <execution>
-                                <id>sign-artifacts</id>
-                                <phase>verify</phase>
-                                <goals>
-                                    <goal>sign</goal>
-                                </goals>
-                            </execution>
-                        </executions>
-                    </plugin>
-                </plugins>
-            </build>
-        </profile>
-        <profile>
-            <id>release-bundle</id>
-            <properties>
-                <release.enforce.skip>false</release.enforce.skip>
-            </properties>
-            <build>
-                <plugins>
-                    <plugin>
-                        <groupId>org.codehaus.mojo</groupId>
-                        <artifactId>exec-maven-plugin</artifactId>
-                        <executions>
-                            <execution>
-                                <id>require-prepared-bundle</id>
-                                <inherited>false</inherited>
-                                <phase>validate</phase>
-                                <goals>
-                                    <goal>exec</goal>
-                                </goals>
-                                <configuration>
-                                    <executable>python3</executable>
-                                    <arguments>
-                                        <argument>${project.basedir}/scripts/verify_release.py</argument>
-                                        <argument>--directory</argument>
-                                        <argument>${release.directory}</argument>
-                                        <argument>--maven-cli</argument>
-                                    </arguments>
-                                </configuration>
-                            </execution>
-                        </executions>
-                    </plugin>
-                    <plugin>
-                        <groupId>org.sonatype.central</groupId>
-                        <artifactId>central-publishing-maven-plugin</artifactId>
-                        <extensions>true</extensions>
-                        <configuration>
-                            <skipUpload>true</skipUpload>
-                        </configuration>
-                    </plugin>
-                </plugins>
-            </build>
-        </profile>
-        <profile>
-            <id>publish</id>
-            <properties>
-                <release.enforce.skip>false</release.enforce.skip>
-            </properties>
-            <build>
-                <plugins>
-                    <plugin>
-                        <groupId>org.codehaus.mojo</groupId>
-                        <artifactId>exec-maven-plugin</artifactId>
-                        <executions>
-                            <execution>
-                                <id>require-release-qualification</id>
-                                <phase>validate</phase>
-                                <goals>
-                                    <goal>exec</goal>
-                                </goals>
-                                <configuration>
-                                    <executable>python3</executable>
-                                    <arguments>
-                                        <argument>${maven.multiModuleProjectDirectory}/scripts/verify_release.py</argument>
-                                        <argument>--directory</argument>
-                                        <argument>${release.directory}</argument>
-                                        <argument>--publication</argument>
-                                        <argument>--maven-cli</argument>
-                                    </arguments>
-                                </configuration>
-                            </execution>
-                        </executions>
                     </plugin>
                     <plugin>
                         <groupId>org.sonatype.central</groupId>

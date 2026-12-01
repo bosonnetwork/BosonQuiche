@@ -153,204 +153,70 @@ python3 native/scripts/build_native.py --all
 mvn -Pdistribution -DskipTests verify
 ```
 
-The `distribution` profile adds the Android module and attaches all five
-desktop JARs. It validates the complete staged set before packaging, rejecting
-missing files, changed checksums, incompatible versions/ABI, source or
-dependency pin changes, and incorrect architectures. Prebuilt packaging does
-not require the original compiler or SDK caches to remain installed. Build
-provenance stays in each artifact's `build.json`.
+The `distribution` profile adds the Android module, skips host CMake compilation,
+and packages all five desktop classifier JARs plus the Android AAR directly from
+`.build/staged/` using standard Maven plugins (no Python callbacks inside Maven).
+It also enables GPG signing and Maven Central deployment (`autoPublish=false`,
+`waitUntil=validated`). Use `-Pandroid` to build only the Android AAR
+(`mvn -Pandroid -pl api,android -Dmaven.test.skip=true verify` after staging
+`android-arm64`).
 
-The AAR is produced by Maven using a pinned `aar` lifecycle provider and
-standard ZIP/JAR assembly. Maven creates and attaches the desktop classifier
-JARs and Android source/documentation JARs. Python validates native inputs and
-stages their resources. Production builds do not invoke Gradle. The AAR's
-published POM retains `aar` packaging and its transitive API dependency.
-Its output is `android/target/boson-quiche-android-<version>.aar`, with source
-and documentation companion JARs for Maven Central. Use `-Pandroid` to build or
-check only the AAR (`mvn -Pandroid verify` after staging `android-arm64`); the
-`distribution` profile additionally needs every desktop classifier staged.
-See [consumer verification](test-tooling/README.md) for isolated repository,
-JVM and minified Android consumer checks.
+The repository ships a GitHub Actions workflow (`.github/workflows/ci.yml`) that
+verifies generated sources, macOS arm64, Android AAR packaging, Linux amd64/arm64
+(glibc 2.28 builders + CheckJNI), and Windows amd64/arm64 cross-builds and native
+Windows CheckJNI execution.
 
-The repository ships a verification-only GitHub Actions workflow
-(`.github/workflows/ci.yml`) with generated-sources, macOS arm64 and Linux
-amd64/arm64 jobs. It never signs or publishes: release artifacts still come from
-the pinned builder path described above, because runner images drift and the
-frozen checksums require byte-identical rebuilds.
+## Building and installing the full distribution
 
-## Building the distribution
-
-Build and record the complete local distribution with:
+Check the cross-build environment once:
 
 ```sh
-python3 scripts/build_all.py --targets all
+python3 scripts/check_toolchain.py --mode cross-build
 ```
 
-The run prints a per-target and per-check summary as it finishes and writes the
-same table to `.build/validation/summary.md` next to the validation record.
-
-Android builds use an NDK that already exists on the machine. The builder looks
-at `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT` and the installed SDKs (`ANDROID_HOME`,
-`ANDROID_SDK_ROOT`, the Android Studio default locations), preferring the pinned
-revision and accepting anything at or above the configured minimum. It never
-installs one: `sdkmanager "ndk;<revision>"` or an explicit `ANDROID_NDK_HOME`
-supplies it, and `python3 scripts/check_toolchain.py` reports what the machine
-provides before you build.
-
-## Preparing a release
-
-The release version is a build input, so it comes first. For upstream quiche
-`0.30.1`, binding releases are `0.30.1.1`, `0.30.1.2` and so on: set the root POM
-version and the parent version of the three child POMs together, keep
-`quiche.version` on the pinned tag, and leave `quiche.binding.abi` alone unless
-the JNI contract changes. The native libraries embed the binding version, so
-rebuild after the change instead of renaming snapshot outputs.
-
-Confirm the toolchain with `scripts/check_toolchain.py --mode cross-build`, then
-build and record as described above. The record lands in
-`.build/validation/build.json` with the same table in `summary.md`, and it has to
-report `scope: distribution`: a partial record cannot qualify a release.
-`build_all` also reports publication qualification, which stays `incomplete`
-until the Windows runtimes, the packaged JVM consumer and both Android page-size
-runs exist. Produce those with [consumer verification](test-tooling/README.md)
-and fold the receipts back in:
+Cross-build all six native targets into `.build/staged/` (verifying baselines
+and JNI exports):
 
 ```sh
-python3 scripts/build_all.py --targets all --prebuilt \
-    --android-sdk "$ANDROID_HOME" --serial emulator-5584 \
-    --evidence .build/qualification/jvm/jvm-consumers.json \
-    --evidence .build/qualification/android16k-android-r8.json \
-    --evidence .build/qualification/android16k-android-16k.json
+python3 native/scripts/build_native.py --all
 ```
 
-Freeze the checksummed payload from that record:
+Package, verify, and install all 15 distribution artifacts into `~/.m2/repository`:
 
 ```sh
-python3 scripts/prepare_release.py --version 0.30.1.1
+mvn -Pdistribution install
 ```
 
-`.build/releases/0.30.1.1/` then holds `repository/` with the exact 15 files,
-`manifest.json` and `SHA256SUMS`. Preparation rejects snapshots, qualifiers,
-mixed versions, stale inputs and incomplete validation, never overwrites an
-existing candidate, and makes the copy read-only. Re-check a candidate with
-`python3 scripts/verify_release.py --directory "$PWD/.build/releases/0.30.1.1"`.
+Pass `-Dgpg.skip=true` for an unsigned local install when no GPG key is configured.
+For local host development without cross-building, plain `mvn package`,
+`mvn verify`, or `mvn install` builds and tests only the current host platform.
 
-## Publishing a release
+## Releasing to Maven Central
 
-Maven drives signing and the Central upload from the frozen directory; the
-absolute `release.directory` property is what activates both. They need Maven
-3.9.2+, a `central` server entry and the intended GPG key, and they reject
-`-pl`, `-N`, `-rf`, `-f` and every skip flag. Each module's outputs are compared
-with the frozen checksums before verify-phase signing and again before install.
+Set the four POM versions to the release version (e.g. `0.30.1.1`), rebuild the
+six native targets so their embedded binding version matches, and deploy with
+Maven 3.9.2+:
 
 ```sh
-# 1. Sign and validate locally: no upload, no Central extension loaded
-mvn -Drelease.directory="$PWD/.build/releases/0.30.1.1" verify
-
-# 2. Produce the complete Central bundle, still without credentials
-mvn -Prelease-bundle -Drelease.directory="$PWD/.build/releases/0.30.1.1" deploy
-
-# 3. Verify the bundle and keep it as the signed candidate
-python3 scripts/verify_bundle.py \
-    --directory "$PWD/.build/releases/0.30.1.1" \
-    --keyring /absolute/path/to/exported-public-keyring.gpg
-
-# 4. Upload; publishing the deployment stays a manual step in the Portal
-mvn -Ppublish -Drelease.directory="$PWD/.build/releases/0.30.1.1" deploy
+python3 native/scripts/build_native.py --all
+mvn -Pdistribution deploy
 ```
 
-`-Prelease-bundle` fixes the Central plugin's `skipUpload` and leaves the ZIP at
-`target/central-publishing/central-bundle.zip`; it still needs Maven's online
-mode to resolve dependencies. `-Ppublish` uploads with
-`publishingServerId=central`, `waitUntil=validated` and `autoPublish=false`, so
-the last action is taken in the
-[Central Portal](https://central.sonatype.com/publishing/deployments).
-`verify_bundle.py` checks all 15 body hashes, the detached signatures and the
-generated checksum sidecars, then copies the untouched ZIP to
-`.build/releases/0.30.1.1-signed/` with its own manifest and `SHA256SUMS`.
-
-An incomplete qualification record stops step 4 with `Release qualification is
-incomplete: ...` but does not stop steps 1-3, so signing and bundling can be
-rehearsed. Normal builds stay credential-free: nothing here runs during
-`mvn verify` without `release.directory`. [RELEASING.md](RELEASING.md) carries the
-full contract: evidence fields, immutable outputs, the disposable-key workflow
-and the upload notes.
-
-## Distribution verification
-
-Packaged JNI qualification runs the 47-case suite and transport/HTTP3 consumer
-against the installed JARs on macOS ARM64 and Linux x64/ARM64. The minified
-Android consumer is tested with CheckJNI on actual 4 KB and 16 KB page-size
-emulators. Native ELF and APK alignment are checked separately from runtime
-results. Matching Windows JVM results are required before full release
-qualification; cross-compilation alone does not supply them.
-
-See [consumer verification](test-tooling/README.md#complete-packaged-jni-qualification)
-for the commands, portable Windows kits and artifact-bound evidence reports.
-
-`mvn clean` removes Maven outputs. Host build work and exported Docker outputs
-are under `.build/native/<target>`; staged libraries are under
-`.build/staged/<target>`. Host Cargo caches are under `.build/cache` and fetched
-upstream sources are under `.build/downloads`. Removing `.build` discards these
-generated files; the next build uses the host toolchains again and does not
-install replacements. Docker named volumes survive this cleanup and can supply
-incremental work for the next build.
+Add `-Dcentral.skipUpload=true` to rehearse GPG signing and inspect
+`target/central-publishing/central-bundle.zip` locally without uploading.
+See [RELEASING.md](RELEASING.md) for the complete release steps.
 
 ## Cross-platform native toolchains
 
 `native/scripts/build_native.py` drives the same CMake project for Linux
-amd64/arm64, macOS arm64, Android arm64 and Windows amd64/arm64. It selects the
-configure preset, the toolchain and the Cargo cache, then stages the library,
-the notices and a `build.json` manifest. It uses the same quiche tag, checksum,
-Cargo lockfile and features as the Maven build, and it never passes compiler or
-linker flags itself: those live in `native/cmake`, in the presets and in the
-Docker images. These checks validate static-library compilation and
-architecture. Windows checks also validate C-API linking and PE metadata; they
-do not execute the Windows binaries. [native/README.md](native/README.md)
-describes the module, its scripts and the boundary with Maven in detail.
+amd64/arm64, macOS arm64, Android arm64, and Windows amd64/arm64. Compiler and
+linker flags live in `native/cmake/`, `native/CMakePresets.json`, and the Docker
+images. Each built library is verified against its target baseline (`glibc 2.28`,
+`macOS 11.0`, `Android API 33` with 16 KB alignment, `Windows 10` with static CRT)
+and checked against the JNI declarations in `Native.java`.
+See [native/README.md](native/README.md) for full details.
 
-`native/CMakePresets.json` describes every target. Host presets carry the
-deployment target, the JNI platform and the target triple; `android-arm64`
-references the committed
-[native/cmake/toolchains/android-arm64.cmake](native/cmake/toolchains/android-arm64.cmake),
-which fixes the ABI, the static C++ runtime and includes the NDK toolchain from
-`ANDROID_NDK_HOME`; the Windows presets read the cargo-xwin `clang-cl`
-toolchain from `BOSON_WINDOWS_TOOLCHAIN`. `native/platforms.json` stays the
-single platform matrix: preset names, Maven classifiers and the CI jobs derive
-from it, so a mismatch shows up as a failed build rather than as drift.
-
-Use an Apple Silicon Mac with a running Docker-compatible engine (OrbStack or
-Docker Desktop), Rust 1.88+, the Rust `llvm-tools` component, Xcode tools and
-CMake. Rust 1.88 is quiche 0.30.1's declared minimum; Cargo also checks the
-requirements of the locked dependencies. Newer Rust compilers are accepted.
-`python3 scripts/check_toolchain.py` reports each item for the local Maven
-build; `--mode cross-build` adds the Docker images, the NDK and the Rust cross
-targets.
-Docker recipes use readable base-image tags and versioned native compilers/tools.
-The Linux images use `almalinux:8.10` to preserve glibc 2.28 compatibility.
-The Windows image uses `ubuntu:24.04`, runs on Linux ARM64 or AMD64 (matching
-the host architecture on macOS or Linux) and cross-compiles both MSVC targets
-with LLVM 20 and cargo-xwin 0.23.1.
-[native/toolchains.json](native/toolchains.json) holds the minimum versions a
-build accepts and the Windows SDK/CRT selectors used inside the container
-images; the Android NDK is taken from the host, so only its minimum revision is
-recorded there.
-The Windows CRT component selector (`windows_crt_component`, such as
-`14.44.17.14`) chooses what cargo-xwin downloads; the package build it
-resolves is recorded in `build.json` rather than pinned.
-
-Host builds use the selected Rust toolchain. Docker images install `stable`
-by default when their Rust installation layer is built; `RUST_TOOLCHAIN` is an
-optional Docker build argument for selecting another toolchain. Rebuild with
-`--no-cache` to refresh `stable` in an existing image. Existing images retain
-their installed compiler. The actual Rust compiler version and Docker image
-identity remain part of native build metadata and cache validation. Compiler
-upgrades require fresh native outputs. Install `llvm-tools` and any cross
-targets for the selected toolchain after a Rust upgrade.
-
-The builder downloads upstream sources automatically. An existing checkout can
-be selected with `--source /absolute/path/to/quiche`. Create the build images,
-add the Rust pieces the cross builds need, and check what is still missing:
+Build the reusable Docker toolchain images and install the Rust cross-target once:
 
 ```sh
 # Use --platform linux/amd64 and tag :windows-amd64 on an amd64 Linux host.
@@ -365,142 +231,19 @@ rustup target add aarch64-linux-android
 python3 scripts/check_toolchain.py --mode cross-build
 ```
 
-The check reports the version it found, the version required and whether the
-item is missing, with the command that supplies it. It never installs anything.
-A missing builder image is reported by name together with the `docker buildx`
-line; a build that runs without it stops with the same name instead of a Docker
-traceback. Android needs an NDK at or above `native/toolchains.json`;
-`sdkmanager "ndk;<revision>"` installs one in the Android SDK, or
-`ANDROID_NDK_HOME` points at an existing one. Everything else is a Docker image
-built above or a Rust component added above. A build with an incomplete
-toolchain fails immediately and names what is missing; it does not try to fix
-it.
-
-Build and validate a target by its platform ID:
-
-```sh
-python3 native/scripts/build_native.py --target windows-amd64 --stage archive
-python3 native/scripts/build_native.py --all --stage archive
-```
-
-Build or inspect the JNI shared libraries for all targets:
-
-```sh
-python3 native/scripts/build_native.py --all
-```
-
-The other IDs are `linux-amd64`, `linux-arm64`, `macos-arm64` and
-`android-arm64`. Use Linux ARM64 for the local development loop; Linux x64
-verification uses architecture translation on an ARM64 Mac. Enable Rosetta for
-Linux in the Docker engine when available.
-
-The images contain reusable toolchains. Application compilation and tests use
-`docker run --rm`; changing application source does not require rebuilding an
-image. Docker creates these persistent cache volumes automatically:
-
-| Builder | Named volume |
-| --- | --- |
-| Linux ARM64 | `boson-quiche-linux-cache-arm64` |
-| Linux AMD64 | `boson-quiche-linux-cache-amd64` |
-| Windows cross-compiler on Linux ARM64 | `boson-quiche-windows-cache-arm64` |
-
-Cargo dependencies, Rust target directories, CMake build trees and Windows SDK
-downloads stay in these volumes at `/cache`. Work directories under
-`/cache/build/<target>/<input-identity>/` are keyed by source, lockfile,
-toolchain, features and baseline. Both Windows targets share SDK downloads in
-the ARM64 builder volume; their build directories remain separate. Loader
-fixture builds use `/cache/loader-fixtures/` in the same matching volume.
-
-Containers mount project sources read-only and export libraries, notices,
-test fixture libraries and diagnostic records to `.build/native/`. Rust and
-CMake build trees remain inside Docker. Host macOS/Android builds retain their
-work directories under `.build/native/`. Staged outputs under
-`.build/staged/<platform>/<stage>/` contain
-the library, dependency notices and a checksummed `build.json` manifest.
-The manifest records versions, architecture, compiler/SDK details and image
-identity. Debug sidecars stay outside runtime resources.
-
-To inspect a cached Linux build interactively, reuse its toolchain image:
-
-```sh
-docker run --rm -it --platform linux/arm64 \
-    --mount type=volume,source=boson-quiche-linux-cache-arm64,target=/cache \
-    boson-quiche-toolchain:linux-arm64 bash
-```
-
-Inspect libraries under `/cache/build/` with `ldd` or `readelf`. Repeat the
-normal target build command to rebuild after editing source. To discard Docker
-incremental work and downloaded dependencies, remove the selected volume while
-no build is running, for example:
-
-```sh
-docker volume rm boson-quiche-linux-cache-arm64
-```
-
-Remove the other listed volumes individually when their caches are no longer
-needed. The next build recreates them and downloads dependencies again.
-
-Inspect staged static archives or generate a machine-readable report:
-
-```sh
-python3 native/scripts/build_native.py --all --stage archive --inspect
-python3 native/scripts/build_native.py --all --stage archive --report > .build/toolchain-report.json
-```
-
-Report generation rechecks archive and lockfile hashes. Reports describe a
-particular build environment and belong with generated artifacts under the
-ignored `.build/` directory.
-
-The default stage is `jni`, which compiles the shim with CMake and checks its
-architecture and exported JNI methods. JNI uses version 1.6 on all targets.
-Android is detected before generic Linux and loads `libboson_quiche.so` through
-`System.loadLibrary("boson_quiche")`; applications package it for `arm64-v8a`.
-Desktop libraries retain distinct `native/<classifier>/` resources.
-JNI headers come from the target's JDK or NDK:
-
-- macOS uses `JAVA_HOME`, or the JDK selected by `/usr/libexec/java_home`.
-- Linux Docker images install the OpenJDK 17 development package.
-- The Windows Docker image extracts bundled headers from a versioned Temurin
-  Windows JDK archive, verifying the publisher's archive checksum.
-- Android uses the NDK headers.
-
-The selected JDK version and actual header hashes are recorded in build metadata
-and cache identity. Individual header hashes are not pinned in configuration.
-JDK updates are accepted when the required target headers and JDK 11+ metadata
-are present. Rebuild Docker images after changing their JDK setup. No JVM
-library is linked into the native binary.
-
-Each staged directory is a deterministic snapshot of the target's JNI library and
-its `build.json` manifest. Repeat assembly from the same inputs produces the same
-bytes; binary reproducibility across SDK or compiler changes is not guaranteed.
-
-Maven builds isolated loader-test libraries outside runtime resources. They
-verify rejection of legacy libraries and mismatched binding ABI, binding
-version and upstream version in fresh JVMs. `--test-natives` builds these
-fixtures for a selected target.
-
-Build the host artifacts and the test classpath, then run the same suite on the
-matching Linux container JVMs:
-
-```sh
-mvn -pl native,api verify
-python3 native/scripts/build_native.py --target linux-amd64 --test-natives
-python3 native/scripts/test_runtime.py --target linux-amd64
-python3 native/scripts/build_native.py --target linux-arm64 --test-natives
-python3 native/scripts/test_runtime.py --target linux-arm64
-```
-
-For a running ARM64 Android emulator with API 33 or later:
+Build a single target or all six:
 
 ```sh
 python3 native/scripts/build_native.py --target android-arm64
-python3 native/scripts/test_runtime.py --target android-arm64 \
-    --android-sdk /absolute/path/to/android-sdk --serial emulator-5554
+python3 native/scripts/build_native.py --target linux-arm64 --linux-docker
+python3 native/scripts/build_native.py --target windows-amd64
+python3 native/scripts/build_native.py --all
 ```
 
-The Android runner requires an explicit emulator serial and executes the
-transport regressions on ART with CheckJNI. Desktop loader subprocess tests
-run on the JVMs. Runtime logs and results stay under `.build/`.
+Docker builds reuse persistent cache volumes automatically (`boson-quiche-linux-cache-arm64`,
+`boson-quiche-linux-cache-amd64`, and `boson-quiche-windows-cache-<host-arch>`).
+`rm -rf .build` discards local staged/build files without removing Docker volumes.
+To reset a Docker cache volume, remove it with `docker volume rm <volume>`.
 
 ## Packet I/O and zero-copy at the JNI boundary
 

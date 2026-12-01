@@ -20,12 +20,8 @@
     <url>https://github.com/bosonnetwork/BosonQuiche</url>
     <build>
         <plugins>
-            <!-- The plugin is here for one thing: the "aar" artifact handler, which
-                 Maven has no built-in equivalent for. Its lifecycle would otherwise
-                 run generate-sources, emma, proguard and aar, all of which need a
-                 full Android SDK; the four executions below switch them off. The
-                 AAR body is assembled by native/scripts/package_artifacts.py and
-                 zipped by the jar plugin. -->
+            <!-- Supplies the "aar" artifact handler, which Maven has no built-in equivalent for.
+                 Its default SDK executions are disabled; Maven resources + jar assemble the AAR. -->
             <plugin>
                 <groupId>com.simpligility.maven.plugins</groupId>
                 <artifactId>android-maven-plugin</artifactId>
@@ -52,8 +48,79 @@
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>require-android-native-library</id>
+                        <phase>validate</phase>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <requireFilesExist>
+                                    <message>Missing staged Android JNI library under ${native.staged.dir}/android/arm64-v8a/libboson_quiche.so. Run: python3 native/scripts/build_native.py --target android-arm64</message>
+                                    <files>
+                                        <file>${native.staged.dir}/android/arm64-v8a/libboson_quiche.so</file>
+                                    </files>
+                                </requireFilesExist>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-resources-plugin</artifactId>
                 <executions>
+                    <execution>
+                        <id>android-aar-resources</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/aar-contents</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.basedir}/src/main</directory>
+                                    <includes>
+                                        <include>AndroidManifest.xml</include>
+                                        <include>proguard.txt</include>
+                                    </includes>
+                                </resource>
+                                <resource>
+                                    <directory>${native.staged.dir}/android</directory>
+                                    <targetPath>jni</targetPath>
+                                    <includes>
+                                        <include>arm64-v8a/libboson_quiche.so</include>
+                                    </includes>
+                                </resource>
+                                <resource>
+                                    <directory>${native.staged.dir}/android</directory>
+                                    <targetPath>META-INF/boson-quiche-native/android-aarch64</targetPath>
+                                    <includes>
+                                        <include>build-info.json</include>
+                                    </includes>
+                                </resource>
+                                <resource>
+                                    <directory>${project.basedir}/../native/notices</directory>
+                                    <targetPath>META-INF/boson-quiche-native/android-aarch64/licenses</targetPath>
+                                    <excludes>
+                                        <exclude>notices.json</exclude>
+                                    </excludes>
+                                </resource>
+                                <resource>
+                                    <directory>${project.basedir}/..</directory>
+                                    <targetPath>META-INF/boson-quiche-native/android-aarch64</targetPath>
+                                    <includes>
+                                        <include>LICENSE</include>
+                                        <include>NOTICE</include>
+                                    </includes>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
                     <execution>
                         <id>android-source-resources</id>
                         <phase>prepare-package</phase>
@@ -133,30 +200,6 @@
                     </execution>
                 </executions>
             </plugin>
-            <!-- Building the AAR contents runs a process, so exec-maven-plugin owns
-                 it; the Ant tasks below only write files and stay in antrun. -->
-            <plugin>
-                <groupId>org.codehaus.mojo</groupId>
-                <artifactId>exec-maven-plugin</artifactId>
-                <executions>
-                    <execution>
-                        <id>prepare-aar-contents</id>
-                        <phase>prepare-package</phase>
-                        <goals>
-                            <goal>exec</goal>
-                        </goals>
-                        <configuration>
-                            <executable>python3</executable>
-                            <arguments>
-                                <argument>${project.basedir}/../native/scripts/package_artifacts.py</argument>
-                                <argument>android</argument>
-                                <argument>--output</argument>
-                                <argument>${project.build.directory}/aar-contents</argument>
-                            </arguments>
-                        </configuration>
-                    </execution>
-                </executions>
-            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-antrun-plugin</artifactId>
@@ -169,6 +212,7 @@
                         </goals>
                         <configuration>
                             <target>
+                                <touch file="${project.build.directory}/aar-contents/R.txt" />
                                 <jar destfile="${project.build.directory}/aar-contents/classes.jar" modificationtime="${project.build.outputTimestamp}" />
                             </target>
                         </configuration>

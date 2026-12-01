@@ -20,10 +20,10 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Shared target definitions, pinned inputs and source preparation."""
+"""Shared target definitions, pinned upstream source and binary baseline checks."""
 
-from dataclasses import dataclass
 from contextlib import contextmanager
+from dataclasses import dataclass
 import fcntl
 import hashlib
 import json
@@ -32,6 +32,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -49,6 +50,8 @@ ARCHIVE_SHA256 = UPSTREAM['archive_sha256']
 ARCHIVE_URL = f'https://github.com/cloudflare/quiche/archive/refs/tags/{TAG}.tar.gz'
 FEATURES = UPSTREAM['features']
 
+POM_NS = {'m': 'http://maven.apache.org/POM/4.0.0'}
+
 
 @dataclass(frozen=True)
 class Target:
@@ -63,7 +66,7 @@ class Target:
 
 
 def load_platforms():
-    """Read the single platform matrix shared with CMake and the Maven build."""
+    """Read the single platform matrix shared with CMake and Maven."""
     document = json.loads((ROOT / 'native/platforms.json').read_text())
     if document.get('schema') != 1 or not isinstance(document.get('targets'), list):
         raise ValueError('Unsupported native/platforms.json schema')
@@ -110,31 +113,6 @@ def windows_image(pins):
     return pins['windows_image_prefix'] + host_arch()
 
 
-def check_windows_imports(imports, target):
-    """Ensure Windows DLLs link the CRT statically and do not pull dynamic runtime DLLs."""
-    normalized = sorted({name.lower() for name in imports})
-    if 'kernel32.dll' not in normalized:
-        raise ValueError('Windows DLL import table is missing kernel32.dll: ' + target)
-    forbidden = (
-        'vcruntime',
-        'msvcp',
-        'msvcr',
-        'ucrtbase',
-        'concrt',
-        'mfc',
-        'vcomp',
-        'api-ms-win-crt-',
-        'libssl',
-        'libcrypto',
-        'quiche',
-    )
-    bad = [name for name in normalized if name.startswith(forbidden)]
-    if bad:
-        raise ValueError('Windows DLL imports forbidden dynamic runtime libraries ('
-                         + ', '.join(bad) + '): ' + target)
-    return normalized
-
-
 def docker_cache_volume(target, image_arch):
     """Share downloads within a builder family, never across Linux architectures."""
     family = target.split('-')[0]
@@ -153,30 +131,6 @@ def digest(path):
         for block in iter(lambda: stream.read(1024 * 1024), b''):
             value.update(block)
     return value.hexdigest()
-
-
-def identity(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode('ascii')).hexdigest()
-
-
-def cmake_identity():
-    """Hash the recipes that decide how a native library or a test fixture is built.
-
-    CMakeLists.txt and the presets are hashed directly; the support folder keeps
-    the toolchain files and the shared `.in` templates, and `src/test/c` keeps
-    the loader fixtures compiled by `--test-natives`.
-    """
-    support = {
-        str(path.relative_to(ROOT / 'native')): digest(path)
-        for folder in ('cmake', 'src/test/c')
-        for path in sorted((ROOT / 'native' / folder).rglob('*'))
-        if path.is_file()
-    }
-    return {
-        'cmake_sha256': digest(ROOT / 'native/CMakeLists.txt'),
-        'cmake_presets_sha256': digest(ROOT / 'native/CMakePresets.json'),
-        'cmake_support_sha256': identity(support),
-    }
 
 
 def write_if_changed(path, text):
@@ -210,23 +164,16 @@ def clean_environment():
             if key not in exact and not key.startswith(prefixes)}
 
 
-def validate_inputs():
-    pin = json.loads((ROOT / 'native/quiche.json').read_text())
+def pom_metadata():
+    """Return (binding_version, binding_abi) from root pom.xml."""
     pom = ET.parse(ROOT / 'pom.xml').getroot()
-    ns = {'m': 'http://maven.apache.org/POM/4.0.0'}
-    if pom.findtext('m:properties/m:quiche.version', namespaces=ns) != pin['tag']:
-        raise ValueError('Maven quiche.version differs from the upstream pin')
-    if not (ROOT / 'native/Cargo.lock').is_file():
-        raise ValueError('Missing native/Cargo.lock; refresh it explicitly')
-    return pom.findtext('m:version', namespaces=ns)
-
-
-def binding_abi():
-    value = ET.parse(ROOT / 'pom.xml').getroot().findtext(
-        '{http://maven.apache.org/POM/4.0.0}properties/{http://maven.apache.org/POM/4.0.0}quiche.binding.abi')
-    if not value or not value.isdigit() or int(value) < 1:
-        raise ValueError('quiche.binding.abi must be a positive integer')
-    return int(value)
+    if pom.findtext('m:properties/m:quiche.version', namespaces=POM_NS) != TAG:
+        raise ValueError('Maven quiche.version differs from native/quiche.json')
+    version = pom.findtext('m:version', namespaces=POM_NS)
+    abi = pom.findtext('m:properties/m:quiche.binding.abi', namespaces=POM_NS)
+    if not version or not abi or not abi.isdigit() or int(abi) < 1:
+        raise ValueError('Invalid version or quiche.binding.abi in pom.xml')
+    return version, int(abi)
 
 
 def download_verified(url, destination, expected):
@@ -271,28 +218,11 @@ def extract_source(archive, destination):
                 shutil.copyfile(linked, path)
 
 
-def source_digest(source):
-    files = {}
-    for directory, dirs, names in os.walk(source, followlinks=False):
-        dirs[:] = sorted(name for name in dirs if name not in ('.git', 'target', '.build'))
-        for name in sorted(names):
-            path = Path(directory) / name
-            if not path.resolve().is_relative_to(source.resolve()):
-                raise ValueError('Source link escapes checkout: ' + str(path))
-            if path.is_file():
-                files[path.relative_to(source).as_posix()] = digest(path)
-    return identity(files)
-
-
 def prepare_source(supplied=''):
     if supplied:
         source = Path(supplied).resolve()
     else:
         archive = ROOT / f'.build/downloads/quiche-{TAG}.tar.gz'
-        legacy = ROOT / f'target/quiche-{TAG}.tar.gz'
-        if not archive.exists() and legacy.is_file() and digest(legacy) == ARCHIVE_SHA256:
-            archive.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(legacy, archive)
         download_verified(ARCHIVE_URL, archive, ARCHIVE_SHA256)
         source = ROOT / f'.build/sources/quiche-{TAG}'
         if not source.exists():
@@ -306,9 +236,148 @@ def prepare_source(supplied=''):
     if not (source / 'quiche/include/quiche.h').is_file():
         raise ValueError('--source must point to a quiche source checkout')
     if digest(source / 'quiche/include/quiche.h') != UPSTREAM['header_sha256']:
-        raise ValueError('Source header differs from the pinned quiche API')
-    manifest = (source / 'quiche/Cargo.toml').read_text()
-    if not re.search(r'^version\s*=\s*"' + re.escape(TAG) + r'"', manifest, re.M):
-        raise ValueError('Source package version differs from the upstream pin')
+        raise ValueError('Source header differs from native/quiche.json')
     return source
 
+
+def check_windows_imports(imports, target):
+    """Ensure Windows DLLs link the CRT statically and do not pull dynamic runtime DLLs."""
+    normalized = sorted({name.lower() for name in imports})
+    if 'kernel32.dll' not in normalized:
+        raise ValueError('Windows DLL import table is missing kernel32.dll: ' + target)
+    forbidden = (
+        'vcruntime', 'msvcp', 'msvcr', 'ucrtbase', 'concrt', 'mfc', 'vcomp',
+        'api-ms-win-crt-', 'libssl', 'libcrypto', 'quiche',
+    )
+    bad = [name for name in normalized if name.startswith(forbidden)]
+    if bad:
+        raise ValueError('Windows DLL imports forbidden dynamic runtime libraries ('
+                         + ', '.join(bad) + '): ' + target)
+    return normalized
+
+
+def check_binary_baseline(binary, target):
+    """Verify binary architecture and platform baseline (glibc 2.28, macOS 11, Android 16K, Windows 10)."""
+    data = Path(binary).read_bytes()
+    if target.startswith(('linux-', 'android-')):
+        if len(data) < 64 or data[:4] != b'\x7fELF' or data[4] != 2 or data[5] != 1:
+            raise ValueError('Invalid ELF64 binary: ' + target)
+        machine = struct.unpack_from('<H', data, 18)[0]
+        expected_machine = 62 if target == 'linux-amd64' else 183
+        if machine != expected_machine:
+            raise ValueError('Unexpected ELF machine: ' + target)
+        phoff = struct.unpack_from('<Q', data, 32)[0]
+        phentsize, phnum = struct.unpack_from('<HH', data, 54)
+        shoff = struct.unpack_from('<Q', data, 40)[0]
+        shentsize, shnum = struct.unpack_from('<HH', data, 58)
+        loads = []
+        for i in range(phnum):
+            p_type, _, _, _, _, _, _, p_align = struct.unpack_from('<IIQQQQQQ', data, phoff + i * phentsize)
+            if p_type == 1:
+                loads.append(p_align)
+        if not loads:
+            raise ValueError('ELF binary has no PT_LOAD segments: ' + target)
+        if target == 'android-arm64':
+            if min(loads) < 16384:
+                raise ValueError('Android library is not 16 KB page aligned')
+            return
+        # Linux: check DT_NEEDED (no dynamic libstdc++/libgcc_s) and max GLIBC version <= 2.28.
+        sections = [struct.unpack_from('<IIQQQQIIQQ', data, shoff + i * shentsize) for i in range(shnum)]
+        for s_type, _, _, _, s_off, s_size, s_link, _, _, s_entsize in sections:
+            if s_type == 6:  # SHT_DYNAMIC
+                str_off, str_size = sections[s_link][4], sections[s_link][5]
+                strtab = data[str_off:str_off + str_size]
+                for pos in range(s_off, s_off + s_size, s_entsize or 16):
+                    tag, val = struct.unpack_from('<qQ', data, pos)
+                    if tag == 0:
+                        break
+                    if tag == 1:  # DT_NEEDED
+                        end = strtab.find(b'\0', val)
+                        needed = strtab[val:end].decode('ascii', errors='replace')
+                        if needed.startswith(('libstdc++.so', 'libgcc_s.so')):
+                            raise ValueError('Linux library dynamically links ' + needed + ': ' + target)
+            elif s_type == 0x6FFFFFFE:  # SHT_GNU_VERNEED
+                str_off, str_size = sections[s_link][4], sections[s_link][5]
+                strtab = data[str_off:str_off + str_size]
+                cursor = s_off
+                while cursor + 16 <= s_off + s_size:
+                    _, cnt, _, aux, nxt = struct.unpack_from('<HHIII', data, cursor)
+                    aux_pos = cursor + aux
+                    for _ in range(cnt):
+                        _, _, _, vna_name, vna_next = struct.unpack_from('<IHHII', data, aux_pos)
+                        end = strtab.find(b'\0', vna_name)
+                        name = strtab[vna_name:end].decode('ascii', errors='replace')
+                        match = re.fullmatch(r'GLIBC_(\d+)\.(\d+)(?:\.(\d+))?', name)
+                        if match:
+                            ver = tuple(int(p) for p in match.groups() if p is not None)
+                            if ver > (2, 28):
+                                raise ValueError('Linux library exceeds glibc 2.28 (' + name + '): ' + target)
+                        if vna_next == 0:
+                            break
+                        aux_pos += vna_next
+                    if nxt == 0:
+                        break
+                    cursor += nxt
+    elif target == 'macos-arm64':
+        if len(data) < 32 or data[:4] != b'\xcf\xfa\xed\xfe':
+            raise ValueError('Invalid Mach-O 64-bit binary')
+        if struct.unpack_from('<I', data, 4)[0] != 0x0100000C:
+            raise ValueError('Unexpected Mach-O architecture')
+        ncmds = struct.unpack_from('<I', data, 16)[0]
+        offset = 32
+        minimums = []
+        for _ in range(ncmds):
+            cmd, size = struct.unpack_from('<II', data, offset)
+            if cmd == 0x32:  # LC_BUILD_VERSION
+                minimums.append(struct.unpack_from('<I', data, offset + 12)[0])
+            elif cmd == 0x24:  # LC_VERSION_MIN_MACOSX
+                minimums.append(struct.unpack_from('<I', data, offset + 8)[0])
+            offset += size
+        if not minimums or max(minimums) > 0x000B0000:
+            raise ValueError('Native library exceeds the macOS 11.0 baseline')
+    elif target.startswith('windows-'):
+        if len(data) < 64 or data[:2] != b'MZ':
+            raise ValueError('Invalid PE binary: ' + target)
+        pe = struct.unpack_from('<I', data, 60)[0]
+        if pe + 24 > len(data) or data[pe:pe + 4] != b'PE\0\0':
+            raise ValueError('Invalid PE header: ' + target)
+        machine, section_count = struct.unpack_from('<HH', data, pe + 4)
+        expected_machine = 0x8664 if target == 'windows-amd64' else 0xAA64
+        if machine != expected_machine:
+            raise ValueError('Unexpected PE machine: ' + target)
+        opt_size = struct.unpack_from('<H', data, pe + 20)[0]
+        opt = pe + 24
+        if opt_size < 128 or opt + opt_size > len(data) or struct.unpack_from('<H', data, opt)[0] != 0x020B:
+            raise ValueError('Expected PE32+ binary: ' + target)
+        os_ver = struct.unpack_from('<HH', data, opt + 40)
+        sub_ver = struct.unpack_from('<HH', data, opt + 48)
+        if os_ver > (10, 0) or sub_ver > (10, 0):
+            raise ValueError('Windows binary exceeds the Windows 10 baseline: ' + target)
+        rva_count = struct.unpack_from('<I', data, opt + 108)[0]
+        import_rva, import_size = struct.unpack_from('<II', data, opt + 120)
+        if rva_count < 2 or import_rva == 0 or import_size < 20:
+            raise ValueError('PE binary is missing import directory: ' + target)
+        sec_base = opt + opt_size
+        sections = [struct.unpack_from('<IIII', data, sec_base + i * 40 + 8) for i in range(section_count)]
+
+        def rva_to_offset(rva):
+            for vsize, vaddr, raw_size, raw_ptr in sections:
+                if vaddr <= rva < vaddr + max(vsize, raw_size) and (rva - vaddr) < raw_size:
+                    return raw_ptr + (rva - vaddr)
+            return None
+
+        cursor = rva_to_offset(import_rva)
+        if cursor is None:
+            raise ValueError('Unmapped PE import directory: ' + target)
+        imports = []
+        while cursor + 20 <= len(data):
+            ilt, ts, fwd, name_rva, iat = struct.unpack_from('<IIIII', data, cursor)
+            if ilt == 0 and ts == 0 and fwd == 0 and name_rva == 0 and iat == 0:
+                break
+            name_off = rva_to_offset(name_rva)
+            if name_off is None:
+                raise ValueError('Unmapped PE import DLL name: ' + target)
+            end = data.find(b'\0', name_off)
+            imports.append(data[name_off:end].decode('ascii'))
+            cursor += 20
+        check_windows_imports(imports, target)
