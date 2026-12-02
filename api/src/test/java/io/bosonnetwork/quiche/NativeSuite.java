@@ -102,7 +102,7 @@ public final class NativeSuite {
         // directly, including every ValueSource case; forked loader fixtures run
         // on desktop JVMs. Their Android loadLibrary branch is checked separately.
         Class<?>[] classes = {QuicheTest.class, ConnectionTest.class, PathAndTlsTest.class,
-                              H3Test.class, DirectBufferTest.class, NativePortabilityTest.class};
+                              TlsConfigTest.class, H3Test.class, DirectBufferTest.class, NativePortabilityTest.class};
         int passed = 0;
         for (Class<?> type : classes) {
             Object instance = type.getDeclaredConstructor().newInstance();

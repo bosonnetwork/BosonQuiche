@@ -32,6 +32,10 @@ crate-type = ["staticlib"]
 
 [dependencies]
 quiche = { path = "@QUICHE_SOURCE@/quiche", features = [@boson_features_toml@] }
+boring = "5.5.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Security_Cryptography"] }
 
 [profile.release]
 debug = false

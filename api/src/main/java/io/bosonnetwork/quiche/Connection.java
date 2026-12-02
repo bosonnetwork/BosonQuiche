@@ -50,8 +50,11 @@ import java.util.function.Predicate;
  *         quiche 0.30.1 upstream API</a>
  */
 public final class Connection extends NativeResource {
-    private Connection(long handle) {
+    private final boolean fingerprintPinned;
+
+    private Connection(long handle, boolean fingerprintPinned) {
         super(handle, 1);
+        this.fingerprintPinned = fingerprintPinned;
     }
 
     /**
@@ -106,7 +109,7 @@ public final class Connection extends NativeResource {
 
         synchronized (config.lock) {
             return new Connection(Native.connect(config.pointer(), serverName, sourceId, originalId, localBytes,
-                    peerBytes, server));
+                    peerBytes, server), config.isFingerprintPinned());
         }
     }
 
@@ -925,6 +928,8 @@ public final class Connection extends NativeResource {
      */
     public void setSession(byte[] session) {
         Objects.requireNonNull(session, "session");
+        if (fingerprintPinned)
+            throw new IllegalStateException("Session resumption is disabled for VERIFY_FINGERPRINT");
 
         synchronized (lock) {
             Native.setSession(pointer(), session);

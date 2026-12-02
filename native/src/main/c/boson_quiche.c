@@ -361,9 +361,62 @@ JNIEXPORT void JNICALL JN(free)(JNIEnv *env, jclass cls, jlong handle, jint type
     }
 }
 
+extern quiche_config *boson_quiche_config_new_tls(
+    uint32_t version,
+    const uint8_t *cert_pem, size_t cert_pem_len,
+    const uint8_t *key_pem, size_t key_pem_len,
+    const uint8_t *verify_pem, size_t verify_pem_len,
+    bool use_system_verify_paths,
+    int32_t verify_mode,
+    bool require_peer_cert,
+    const uint8_t *expected_fingerprint, size_t expected_fingerprint_len,
+    int *out_error);
+
+static void secure_zero(void *ptr, size_t len) {
+    if (!ptr || len == 0) return;
+    volatile uint8_t *p = (volatile uint8_t *) ptr;
+    while (len--) *p++ = 0;
+}
+
 JNIEXPORT jlong JNICALL JN(configNew)(JNIEnv *env, jclass cls, jint version) {
     quiche_config *config = quiche_config_new((uint32_t) version);
     if (!config) quic_error(env, QUICHE_ERR_UNKNOWN_VERSION, 0);
+    return (jlong) (uintptr_t) config;
+}
+
+JNIEXPORT jlong JNICALL JN(configNewTls)(JNIEnv *env, jclass cls, jint version, jbyteArray cert_pem,
+        jbyteArray key_pem, jbyteArray verify_pem, jboolean use_system_verify_paths, jint verify_mode,
+        jboolean require_peer_cert, jbyteArray expected_fingerprint) {
+    byte_slice cert = { NULL, 0 }, key = { NULL, 0 }, verify = { NULL, 0 }, fp = { NULL, 0 };
+    if (cert_pem) cert = copy_bytes(env, cert_pem);
+    if (key_pem) key = copy_bytes(env, key_pem);
+    if (verify_pem) verify = copy_bytes(env, verify_pem);
+    if (expected_fingerprint) fp = copy_bytes(env, expected_fingerprint);
+
+    quiche_config *config = NULL;
+    int err = 0;
+    if (!(*env)->ExceptionCheck(env)) {
+        config = boson_quiche_config_new_tls(
+            (uint32_t) version,
+            cert.data, cert.length,
+            key.data, key.length,
+            verify.data, verify.length,
+            use_system_verify_paths != JNI_FALSE,
+            (int32_t) verify_mode,
+            require_peer_cert != JNI_FALSE,
+            fp.data, fp.length,
+            &err);
+    }
+
+    secure_zero(key.data, key.length);
+    free(cert.data);
+    free(key.data);
+    free(verify.data);
+    free(fp.data);
+
+    if (!config && !(*env)->ExceptionCheck(env)) {
+        quic_error(env, err < 0 ? err : QUICHE_ERR_TLS_FAIL, 0);
+    }
     return (jlong) (uintptr_t) config;
 }
 

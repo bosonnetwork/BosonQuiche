@@ -328,7 +328,8 @@ PARAMS = {'version': 'the unsigned QUIC wire version', 'path': 'the filesystem p
           'logger': 'the process-global non-reentrant logging callback', 'name': 'the header name bytes or UTF-8 string',
           'code': 'the upstream numeric code', 'streamErrorCode': 'the unsigned application error code for a reset or stopped stream',
           'seconds': 'the native monotonic seconds component', 'nanoseconds': 'the fractional nanoseconds component in 0..999,999,999',
-          'session': 'the opaque serialized TLS session', 'title': 'the qlog title', 'description': 'the qlog description'}
+          'session': 'the opaque serialized TLS session', 'title': 'the qlog title', 'description': 'the qlog description',
+          'tlsConfig': 'the in-memory TLS credentials and peer-verification configuration'}
 
 
 def comment(body, indent='', tags=()):
@@ -373,7 +374,7 @@ def document(name, source):
         raw, url = upstream(name, member)
         key = name + '.' + member
         if constructor:
-            body = {'Config': 'Creates a native configuration using the specified QUIC wire version. The no-argument constructor selects Quiche.PROTOCOL_VERSION. Close the owner explicitly.',
+            body = {'Config': 'Creates a native configuration using the specified QUIC wire version and optional in-memory TlsConfig. Overloads without a version select Quiche.PROTOCOL_VERSION. Close the owner explicitly.',
                     'H3Config': 'Creates an HTTP/3 configuration with upstream default settings. Close the owner explicitly.',
                     'H3Header': 'Creates a header by copying the supplied name/value bytes, or by UTF-8 encoding the supplied strings.',
                     'RecvInfo': 'Creates resolved source/destination metadata for a received datagram.',

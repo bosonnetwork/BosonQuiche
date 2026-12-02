@@ -160,12 +160,11 @@ def prepare_driver(source, work, lock):
     """Materialize a temporary driver crate for --update-lock and --update-notices."""
     driver = work / 'driver'
     (driver / 'src').mkdir(parents=True, exist_ok=True)
-    manifest = ('[package]\nname = "boson-quiche-build"\nversion = "0.1.0"\nedition = "2021"\n'
-                '[workspace]\n[lib]\ncrate-type = ["staticlib"]\n[dependencies]\n'
-                'quiche = { path = ' + json.dumps(str(source / 'quiche')) +
-                ', features = ' + json.dumps(FEATURES) + ' }\n[profile.release]\ndebug = false\n')
+    manifest = (config.ROOT / 'native/cmake/Cargo.toml.in').read_text()
+    manifest = manifest.replace('@QUICHE_SOURCE@', str(source))
+    manifest = manifest.replace('@boson_features_toml@', ', '.join(json.dumps(f) for f in FEATURES))
     config.write_if_changed(driver / 'Cargo.toml', manifest)
-    config.write_if_changed(driver / 'src/lib.rs', 'pub use quiche::*;\n')
+    config.write_if_changed(driver / 'src/lib.rs', (config.ROOT / 'native/src/main/rust/lib.rs').read_text())
     config.write_if_changed(driver / 'Cargo.lock', lock.read_text())
     return driver
 

@@ -139,6 +139,10 @@
                                     <targetPath>src/main/c</targetPath>
                                 </resource>
                                 <resource>
+                                    <directory>${project.basedir}/../native/src/main/rust</directory>
+                                    <targetPath>src/main/rust</targetPath>
+                                </resource>
+                                <resource>
                                     <directory>${project.basedir}/..</directory>
                                     <includes>
                                         <include>LICENSE</include>

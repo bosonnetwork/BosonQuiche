@@ -186,6 +186,8 @@ for i, (ret, fn, typ, arg) in enumerate(config_setters):
     method = camel(fn.removeprefix('quiche_config_'))
     java_type = 'boolean' if typ == 'bool' else 'CongestionControlAlgorithm' if typ.startswith('enum') else 'long'
     validation = '        java.util.Objects.requireNonNull(value, "value");\n' if java_type == 'CongestionControlAlgorithm' else ''
+    if fn == 'quiche_config_verify_peer':
+        validation = '        requireMutableTls();\n'
     if typ == 'size_t':
         validation = '        if (value < 0)\n            throw new IllegalArgumentException("value must be nonnegative");\n'
     if typ == 'uint64_t':
@@ -203,12 +205,54 @@ import java.util.Objects;
 
 /** Native quiche configuration. Defaults are upstream defaults; close explicitly. */
 public final class Config extends NativeResource {
+    private final boolean customTls;
+    private final boolean fingerprintPinned;
+
     public Config(long version) {
         super(Native.configNew(Checks.u32(version)), 0);
+        this.customTls = false;
+        this.fingerprintPinned = false;
     }
 
     public Config() {
         this(Quiche.PROTOCOL_VERSION);
+    }
+
+    public Config(long version, TlsConfig tlsConfig) {
+        super(createWithTls(version, tlsConfig), 0);
+        this.customTls = true;
+        this.fingerprintPinned = tlsConfig.peerVerifyMode() == PeerVerifyMode.VERIFY_FINGERPRINT;
+    }
+
+    public Config(TlsConfig tlsConfig) {
+        this(Quiche.PROTOCOL_VERSION, tlsConfig);
+    }
+
+    private static long createWithTls(long version, TlsConfig tlsConfig) {
+        Objects.requireNonNull(tlsConfig, "tlsConfig");
+        return Native.configNewTls(
+                Checks.u32(version),
+                tlsConfig.certChainPemRaw(),
+                tlsConfig.privKeyPemRaw(),
+                tlsConfig.verifyLocationsPemRaw(),
+                tlsConfig.useSystemVerifyPaths(),
+                tlsConfig.peerVerifyMode().code(),
+                tlsConfig.requirePeerCert(),
+                tlsConfig.expectedPeerCertSha256Raw());
+    }
+
+    boolean isFingerprintPinned() {
+        return fingerprintPinned;
+    }
+
+    private void requireMutableTls() {
+        if (customTls)
+            throw new IllegalStateException("TLS settings are fixed by TlsConfig");
+    }
+
+    private void requireResumptionAllowed() {
+        if (fingerprintPinned)
+            throw new IllegalStateException("Session resumption and early data are disabled for VERIFY_FINGERPRINT");
     }
 
     private Config text(int option, String value) {
@@ -220,18 +264,22 @@ public final class Config extends NativeResource {
     }
 
     public Config loadCertChainFromPemFile(String path) {
+        requireMutableTls();
         return text(0, path);
     }
 
     public Config loadPrivKeyFromPemFile(String path) {
+        requireMutableTls();
         return text(1, path);
     }
 
     public Config loadVerifyLocationsFromFile(String path) {
+        requireMutableTls();
         return text(2, path);
     }
 
     public Config loadVerifyLocationsFromDirectory(String path) {
+        requireMutableTls();
         return text(3, path);
     }
 
@@ -291,6 +339,7 @@ public final class Config extends NativeResource {
     }
 
     public Config setTicketKey(byte[] key) {
+        requireResumptionAllowed();
         Objects.requireNonNull(key, "key");
         if (key.length != 48)
             throw new IllegalArgumentException("Ticket key must be 48 bytes");
@@ -311,6 +360,8 @@ public final class Config extends NativeResource {
     }
 
     public Config enableEarlyData() {
+        requireResumptionAllowed();
+
         synchronized (lock) {
             Native.configFlag(pointer(), 1);
         }

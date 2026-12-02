@@ -93,6 +93,9 @@ final class Native {
 
     static native long configNew(int version);
 
+    static native long configNewTls(int version, byte[] certPem, byte[] keyPem, byte[] verifyPem,
+            boolean useSystemVerifyPaths, int verifyMode, boolean requirePeerCert, byte[] expectedFingerprint);
+
     static native void configSet(long handle, int option, long value);
 
     static native void configText(long handle, int option, byte[] text);

@@ -42,22 +42,81 @@ import java.util.Objects;
  *         quiche 0.30.1 upstream API</a>
  */
 public final class Config extends NativeResource {
+    private final boolean customTls;
+    private final boolean fingerprintPinned;
+
     /**
-     * Creates a native configuration using the specified QUIC wire version. The no-argument
-     * constructor selects Quiche.PROTOCOL_VERSION. Close the owner explicitly.
+     * Creates a native configuration using the specified QUIC wire version and optional in-memory
+     * TlsConfig. Overloads without a version select Quiche.PROTOCOL_VERSION. Close the owner
+     * explicitly.
      *
      * @param version the unsigned QUIC wire version
      */
     public Config(long version) {
         super(Native.configNew(Checks.u32(version)), 0);
+        this.customTls = false;
+        this.fingerprintPinned = false;
     }
 
     /**
-     * Creates a native configuration using the specified QUIC wire version. The no-argument
-     * constructor selects Quiche.PROTOCOL_VERSION. Close the owner explicitly.
+     * Creates a native configuration using the specified QUIC wire version and optional in-memory
+     * TlsConfig. Overloads without a version select Quiche.PROTOCOL_VERSION. Close the owner
+     * explicitly.
      */
     public Config() {
         this(Quiche.PROTOCOL_VERSION);
+    }
+
+    /**
+     * Creates a native configuration using the specified QUIC wire version and optional in-memory
+     * TlsConfig. Overloads without a version select Quiche.PROTOCOL_VERSION. Close the owner
+     * explicitly.
+     *
+     * @param version the unsigned QUIC wire version
+     * @param tlsConfig the in-memory TLS credentials and peer-verification configuration
+     */
+    public Config(long version, TlsConfig tlsConfig) {
+        super(createWithTls(version, tlsConfig), 0);
+        this.customTls = true;
+        this.fingerprintPinned = tlsConfig.peerVerifyMode() == PeerVerifyMode.VERIFY_FINGERPRINT;
+    }
+
+    /**
+     * Creates a native configuration using the specified QUIC wire version and optional in-memory
+     * TlsConfig. Overloads without a version select Quiche.PROTOCOL_VERSION. Close the owner
+     * explicitly.
+     *
+     * @param tlsConfig the in-memory TLS credentials and peer-verification configuration
+     */
+    public Config(TlsConfig tlsConfig) {
+        this(Quiche.PROTOCOL_VERSION, tlsConfig);
+    }
+
+    private static long createWithTls(long version, TlsConfig tlsConfig) {
+        Objects.requireNonNull(tlsConfig, "tlsConfig");
+        return Native.configNewTls(
+                Checks.u32(version),
+                tlsConfig.certChainPemRaw(),
+                tlsConfig.privKeyPemRaw(),
+                tlsConfig.verifyLocationsPemRaw(),
+                tlsConfig.useSystemVerifyPaths(),
+                tlsConfig.peerVerifyMode().code(),
+                tlsConfig.requirePeerCert(),
+                tlsConfig.expectedPeerCertSha256Raw());
+    }
+
+    boolean isFingerprintPinned() {
+        return fingerprintPinned;
+    }
+
+    private void requireMutableTls() {
+        if (customTls)
+            throw new IllegalStateException("TLS settings are fixed by TlsConfig");
+    }
+
+    private void requireResumptionAllowed() {
+        if (fingerprintPinned)
+            throw new IllegalStateException("Session resumption and early data are disabled for VERIFY_FINGERPRINT");
     }
 
     private Config text(int option, String value) {
@@ -80,6 +139,7 @@ public final class Config extends NativeResource {
      *         quiche 0.30.1 upstream API</a>
      */
     public Config loadCertChainFromPemFile(String path) {
+        requireMutableTls();
         return text(0, path);
     }
 
@@ -94,6 +154,7 @@ public final class Config extends NativeResource {
      *         quiche 0.30.1 upstream API</a>
      */
     public Config loadPrivKeyFromPemFile(String path) {
+        requireMutableTls();
         return text(1, path);
     }
 
@@ -109,6 +170,7 @@ public final class Config extends NativeResource {
      *         quiche 0.30.1 upstream API</a>
      */
     public Config loadVerifyLocationsFromFile(String path) {
+        requireMutableTls();
         return text(2, path);
     }
 
@@ -124,6 +186,7 @@ public final class Config extends NativeResource {
      *         quiche 0.30.1 upstream API</a>
      */
     public Config loadVerifyLocationsFromDirectory(String path) {
+        requireMutableTls();
         return text(3, path);
     }
 
@@ -247,6 +310,7 @@ public final class Config extends NativeResource {
      *         quiche 0.30.1 upstream API</a>
      */
     public Config setTicketKey(byte[] key) {
+        requireResumptionAllowed();
         Objects.requireNonNull(key, "key");
         if (key.length != 48)
             throw new IllegalArgumentException("Ticket key must be 48 bytes");
@@ -282,6 +346,8 @@ public final class Config extends NativeResource {
      *         quiche 0.30.1 upstream API</a>
      */
     public Config enableEarlyData() {
+        requireResumptionAllowed();
+
         synchronized (lock) {
             Native.configFlag(pointer(), 1);
         }
@@ -334,6 +400,8 @@ public final class Config extends NativeResource {
      *         quiche 0.30.1 upstream API</a>
      */
     public Config verifyPeer(boolean value) {
+        requireMutableTls();
+
         synchronized (lock) {
             Native.configSet(pointer(), 0, value ? 1 : 0);
         }

@@ -76,7 +76,9 @@ dependencies = [
 name = "boson-quiche-build"
 version = "0.1.0"
 dependencies = [
+ "boring",
  "quiche",
+ "windows-sys",
 ]
 
 [[package]]
