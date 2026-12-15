@@ -351,12 +351,20 @@ JNIEXPORT jboolean JNICALL JN(versionIsSupported)(JNIEnv *env, jclass cls, jint 
     return quiche_version_is_supported((uint32_t) version); 
 }
 
+typedef struct {
+    struct sockaddr_storage from;
+    socklen_t from_len;
+    struct sockaddr_storage to;
+    socklen_t to_len;
+} boson_recv_path;
+
 JNIEXPORT void JNICALL JN(free)(JNIEnv *env, jclass cls, jlong handle, jint type) {
     switch (type) {
         case 0: quiche_config_free(PTR(quiche_config, handle)); break;
         case 1: quiche_conn_free(PTR(quiche_conn, handle)); break;
         case 2: quiche_h3_config_free(PTR(quiche_h3_config, handle)); break;
         case 3: quiche_h3_conn_free(PTR(quiche_h3_conn, handle)); break;
+        case 4: free(PTR(boson_recv_path, handle)); break;
         default: invalid(env, "Unknown native owner type");
     }
 }
@@ -512,11 +520,59 @@ JNIEXPORT jlong JNICALL JN(connect)(JNIEnv *env, jclass cls, jlong config, jbyte
     return (jlong) (uintptr_t) conn;
 }
 
+static jlong compute_send_delay(const struct timespec *at) {
+    jlong delay = 0;
+#if !defined(_WIN32) && !defined(__APPLE__)
+    /* quiche exposes CLOCK_MONOTONIC timestamps on Linux/Android. Its macOS
+     * and Windows FFI returns zero; do not substitute another clock epoch. */
+    if (at->tv_sec != 0 || at->tv_nsec != 0) {
+        struct timespec now;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+            int64_t sec = (int64_t) at->tv_sec - (int64_t) now.tv_sec;
+            int64_t nsec = (int64_t) at->tv_nsec - (int64_t) now.tv_nsec;
+            if (sec > (INT64_MAX - 1000000000LL) / 1000000000LL) {
+                delay = INT64_MAX;
+            } else if (sec < 0 || (sec == 0 && nsec <= 0)) {
+                delay = 0;
+            } else {
+                delay = (jlong) (sec * 1000000000LL + nsec);
+                if (delay < 0) delay = 0;
+            }
+        }
+    }
+#else
+    (void) at;
+#endif
+    return delay;
+}
+
+JNIEXPORT jlong JNICALL JN(recvPathNew)(JNIEnv *env, jclass cls, jbyteArray from, jbyteArray to) {
+    boson_recv_path *path = calloc(1, sizeof(*path));
+    if (!path) { oom(env); return 0; }
+    if (!address(env, from, &path->from, &path->from_len)
+            || !address(env, to, &path->to, &path->to_len)) {
+        free(path);
+        return 0;
+    }
+    return (jlong) (uintptr_t) path;
+}
+
 JNIEXPORT jint JNICALL JN(recv)(JNIEnv *env, jclass cls, jlong handle, jobject input, jint offset, jint length, jbyteArray from, jbyteArray to) {
     uint8_t *data = buffer(env, input, offset, length); if (!data) return -1;
     struct sockaddr_storage source, destination; socklen_t source_len, destination_len;
     if (!address(env, from, &source, &source_len) || !address(env, to, &destination, &destination_len)) return -1;
     quiche_recv_info info = { (struct sockaddr *) &source, source_len, (struct sockaddr *) &destination, destination_len };
+    return (jint) io_result(env, quiche_conn_recv(PTR(quiche_conn, handle), data, (size_t) length, &info));
+}
+
+JNIEXPORT jint JNICALL JN(recvDefault)(JNIEnv *env, jclass cls, jlong handle, jlong path_handle, jobject input, jint offset, jint length) {
+    uint8_t *data = buffer(env, input, offset, length); if (!data) return -1;
+    boson_recv_path *path = PTR(boson_recv_path, path_handle);
+    if (!path) { invalid(env, "Missing native receive path"); return -1; }
+    quiche_recv_info info = {
+        (struct sockaddr *) &path->from, path->from_len,
+        (struct sockaddr *) &path->to, path->to_len
+    };
     return (jint) io_result(env, quiche_conn_recv(PTR(quiche_conn, handle), data, (size_t) length, &info));
 }
 
@@ -536,29 +592,27 @@ JNIEXPORT jobject JNICALL JN(send)(JNIEnv *env, jclass cls, jlong handle, jobjec
     if ((*env)->ExceptionCheck(env)) return NULL;
     jobject destination = java_address(env, (struct sockaddr *) &info.to);
     jobject time = new_obj(env, &jni.timespec, (jlong) info.at.tv_sec, (jlong) info.at.tv_nsec);
-    jlong delay = 0;
-#if !defined(_WIN32) && !defined(__APPLE__)
-    /* quiche exposes CLOCK_MONOTONIC timestamps on Linux/Android. Its macOS
-     * and Windows FFI returns zero; do not substitute another clock epoch. */
-    if (info.at.tv_sec != 0 || info.at.tv_nsec != 0) {
-        struct timespec now;
-        if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
-            int64_t sec = (int64_t) info.at.tv_sec - (int64_t) now.tv_sec;
-            int64_t nsec = (int64_t) info.at.tv_nsec - (int64_t) now.tv_nsec;
-            if (sec > (INT64_MAX - 1000000000LL) / 1000000000LL) {
-                delay = INT64_MAX;
-            } else if (sec < 0 || (sec == 0 && nsec <= 0)) {
-                delay = 0;
-            } else {
-                delay = (jlong) (sec * 1000000000LL + nsec);
-                if (delay < 0) delay = 0;
-            }
-        }
-    }
-#endif
+    jlong delay = compute_send_delay(&info.at);
     jobject out = new_obj(env, &jni.send_info, (jint) result, source, destination, time, delay);
     (*env)->DeleteLocalRef(env, source); (*env)->DeleteLocalRef(env, destination); (*env)->DeleteLocalRef(env, time);
     return out;
+}
+
+JNIEXPORT jint JNICALL JN(sendPacket)(JNIEnv *env, jclass cls, jlong handle, jobject output, jint offset, jint length, jlongArray delay_out) {
+    uint8_t *data = buffer(env, output, offset, length); if (!data) return -1;
+    if (delay_out && (*env)->GetArrayLength(env, delay_out) < 1) {
+        invalid(env, "delayNanosOut must have length >= 1");
+        return -1;
+    }
+    quiche_send_info info;
+    ssize_t result = quiche_conn_send(PTR(quiche_conn, handle), data, (size_t) length, &info);
+    if (io_result(env, result) < 0) return -1;
+    if (delay_out) {
+        jlong delay = compute_send_delay(&info.at);
+        (*env)->SetLongArrayRegion(env, delay_out, 0, 1, &delay);
+        if ((*env)->ExceptionCheck(env)) return -1;
+    }
+    return (jint) result;
 }
 
 JNIEXPORT jobject JNICALL JN(streamRecv)(JNIEnv *env, jclass cls, jlong handle, jlong stream, jobject output, jint offset, jint length) {

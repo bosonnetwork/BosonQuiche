@@ -51,10 +51,23 @@ import java.util.function.Predicate;
  */
 public final class Connection extends NativeResource {
     private final boolean fingerprintPinned;
+    private final byte[] defaultRecvFrom;
+    private final byte[] defaultRecvTo;
+    private long defaultRecvPath;
 
-    private Connection(long handle, boolean fingerprintPinned) {
+    private Connection(long handle, boolean fingerprintPinned, byte[] defaultRecvFrom, byte[] defaultRecvTo) {
         super(handle, 1);
         this.fingerprintPinned = fingerprintPinned;
+        this.defaultRecvFrom = defaultRecvFrom;
+        this.defaultRecvTo = defaultRecvTo;
+    }
+
+    @Override
+    void onClose() {
+        if (defaultRecvPath != 0L) {
+            Native.free(defaultRecvPath, 4);
+            defaultRecvPath = 0L;
+        }
     }
 
     /**
@@ -109,7 +122,7 @@ public final class Connection extends NativeResource {
 
         synchronized (config.lock) {
             return new Connection(Native.connect(config.pointer(), serverName, sourceId, originalId, localBytes,
-                    peerBytes, server), config.isFingerprintPinned());
+                    peerBytes, server), config.isFingerprintPinned(), peerBytes, localBytes);
         }
     }
 
@@ -137,6 +150,80 @@ public final class Connection extends NativeResource {
                 packet.position(packet.position() + read);
 
             return read;
+        }
+    }
+
+    /**
+     * Processes one received UDP datagram on the initial path supplied to {@link #connect} or
+     * {@link #accept} (using the initial peer address as source and the initial local address as
+     * destination), decrypting its contents in place. This avoids per-packet address marshaling on
+     * single-path connections; use {@link #recv(ByteBuffer, RecvInfo)} when receiving packets on
+     * alternate or migrated paths. Returns {@code -1} for upstream DONE, otherwise the consumed
+     * byte count. Other native errors throw {@link QuicheException}; the buffer position advances
+     * only on success.
+     *
+     * @param packet the direct packet buffer range; receive requires writable memory
+     * @return the successful byte count, or {@code -1} for DONE
+     * @see <a href="https://docs.rs/quiche/0.30.1/quiche/struct.Connection.html#method.recv">
+     *         quiche 0.30.1 upstream API</a>
+     */
+    public int recv(ByteBuffer packet) {
+        Checks.buffer(packet, true);
+
+        synchronized (lock) {
+            long handle = pointer();
+            if (defaultRecvPath == 0L)
+                defaultRecvPath = Native.recvPathNew(defaultRecvFrom, defaultRecvTo);
+
+            int read = Native.recvDefault(handle, defaultRecvPath, packet, packet.position(), packet.remaining());
+            if (read >= 0)
+                packet.position(packet.position() + read);
+
+            return read;
+        }
+    }
+
+    /**
+     * Produces one outgoing UDP datagram into the current writable direct-buffer range without
+     * allocating path or pacing metadata objects. Equivalent to {@link #send(ByteBuffer)} for
+     * callers that use a fixed or externally managed transport path and do not need
+     * {@link SendInfo}. Returns {@code -1} for upstream DONE, otherwise the number of bytes
+     * written; the buffer position advances only on success.
+     *
+     * @param out the writable direct output buffer, using position and limit
+     * @return the number of bytes written, or {@code -1} for DONE
+     * @see <a href="https://docs.rs/quiche/0.30.1/quiche/struct.Connection.html#method.send">
+     *         quiche 0.30.1 upstream API</a>
+     */
+    public int sendPacket(ByteBuffer out) {
+        return sendPacket(out, null);
+    }
+
+    /**
+     * Produces one outgoing UDP datagram into the current writable direct-buffer range without
+     * allocating {@link SendInfo}, optionally storing the relative pacing delay in nanoseconds into
+     * {@code delayNanosOut[0]}. When {@code delayNanosOut} is {@code null}, pacing delay sampling
+     * is skipped. Returns {@code -1} for upstream DONE, otherwise the number of bytes written; the
+     * buffer position and {@code delayNanosOut[0]} are updated only on success.
+     *
+     * @param out the writable direct output buffer, using position and limit
+     * @param delayNanosOut optional array of length at least 1 to receive the relative pacing delay
+     *        in nanoseconds, or {@code null} to omit pacing delay sampling
+     * @return the number of bytes written, or {@code -1} for DONE
+     * @see <a href="https://docs.rs/quiche/0.30.1/quiche/struct.Connection.html#method.send">
+     *         quiche 0.30.1 upstream API</a>
+     */
+    public int sendPacket(ByteBuffer out, long[] delayNanosOut) {
+        Checks.buffer(out, true);
+        if (delayNanosOut != null && delayNanosOut.length == 0)
+            throw new IllegalArgumentException("delayNanosOut must have length >= 1");
+
+        synchronized (lock) {
+            int written = Native.sendPacket(pointer(), out, out.position(), out.remaining(), delayNanosOut);
+            if (written >= 0)
+                out.position(out.position() + written);
+
+            return written;
         }
     }
 

@@ -65,6 +65,12 @@ abstract class NativeResource implements AutoCloseable {
     }
 
     /**
+     * Subclass hook invoked under {@link #lock} while freeing this native resource.
+     */
+    void onClose() {
+    }
+
+    /**
      * Idempotently frees the native allocation. This no-argument method does not initiate a
      * graceful protocol close; queue a protocol close and drain output first if required.
      */
@@ -75,6 +81,7 @@ abstract class NativeResource implements AutoCloseable {
             if (handle != 0) {
                 Native.free(handle, type);
                 handle = 0;
+                onClose();
             }
         }
     }

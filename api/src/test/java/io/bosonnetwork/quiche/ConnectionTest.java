@@ -393,4 +393,133 @@ class ConnectionTest {
             }
         }
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"127.0.0.1", "::1"})
+    void zeroAllocSendPacketAndDefaultRecvCompleteHandshakeAndStreams(String host) {
+        try (Pair pair = new Pair(host, "boson-test", true)) {
+            ByteBuffer wire = ByteBuffer.allocateDirect(1400);
+            long[] delay = {-1L};
+            for (int round = 0; round < 64 && (!pair.client.isEstablished() || !pair.server.isEstablished()); round++) {
+                transferFast(pair.client, pair.server, wire, delay);
+                transferFast(pair.server, pair.client, wire, null);
+            }
+            assertTrue(pair.client.isEstablished());
+            assertTrue(pair.server.isEstablished());
+            assertTrue(delay[0] >= 0L);
+
+            byte[] payload = new byte[16384];
+            Arrays.fill(payload, (byte) 0x5c);
+            ByteBuffer input = Pair.data(payload);
+            while (input.hasRemaining()) {
+                pair.client.streamSend(0, input, true);
+                transferFast(pair.client, pair.server, wire, null);
+                transferFast(pair.server, pair.client, wire, null);
+            }
+            ByteBuffer received = ByteBuffer.allocateDirect(payload.length);
+            StreamResult res = pair.server.streamRecv(0, received);
+            assertNotNull(res);
+            assertTrue(res.fin);
+            assertArrayEquals(payload, Pair.take(received));
+        }
+    }
+
+    @Test
+    void sendPacketAndDefaultRecvValidateArgumentsAndLifecycle() throws Exception {
+        byte[] localIp = java.net.InetAddress.getByName("fe80::1").getAddress();
+        byte[] peerIp = java.net.InetAddress.getByName("fe80::2").getAddress();
+        java.net.InetSocketAddress clientAddr = new java.net.InetSocketAddress(
+                java.net.Inet6Address.getByAddress(null, localIp, 7), 42000);
+        java.net.InetSocketAddress serverAddr = new java.net.InetSocketAddress(
+                java.net.Inet6Address.getByAddress(null, peerIp, 9), 42001);
+
+        try (Config clientConfig = Pair.config("boson-test");
+                Config serverConfig = Pair.config("boson-test")) {
+            serverConfig.loadCertChainFromPemFile(Pair.resource("server-cert.pem"))
+                    .loadPrivKeyFromPemFile(Pair.resource("server-key.pem"));
+            clientConfig.verifyPeer(true).loadVerifyLocationsFromFile(Pair.resource("server-cert.pem"));
+
+            try (Connection client = Connection.connect("localhost", Pair.cid(), clientAddr, serverAddr, clientConfig)) {
+                ByteBuffer wire = ByteBuffer.allocateDirect(1400);
+                // Empty delay array must fail before consuming any packet from quiche.
+                assertThrows(IllegalArgumentException.class, () -> client.sendPacket(wire, new long[0]));
+                assertEquals(0, wire.position());
+
+                // Heap and read-only buffers are rejected.
+                assertThrows(IllegalArgumentException.class, () -> client.sendPacket(ByteBuffer.allocate(1400)));
+                assertThrows(IllegalArgumentException.class, () -> client.sendPacket(wire.asReadOnlyBuffer()));
+                assertThrows(IllegalArgumentException.class, () -> client.recv(ByteBuffer.allocate(1400)));
+                assertThrows(IllegalArgumentException.class, () -> client.recv(wire.asReadOnlyBuffer()));
+
+                // Undersized buffer cannot fit the padded Initial packet: returns DONE (-1) without advancing.
+                ByteBuffer tiny = ByteBuffer.allocateDirect(4);
+                assertEquals(-1, client.sendPacket(tiny));
+                assertEquals(0, tiny.position());
+
+                // Empty buffer throws BUFFER_TOO_SHORT without advancing; unparseable datagram is ignored.
+                ByteBuffer empty = ByteBuffer.allocateDirect(0);
+                assertEquals(QuicheError.BUFFER_TOO_SHORT,
+                        assertThrows(QuicheException.class, () -> client.recv(empty)).error());
+                assertEquals(0, empty.position());
+                ByteBuffer malformed = ByteBuffer.allocateDirect(4);
+                malformed.put(new byte[]{0, 1, 2, 3}).flip();
+                assertEquals(4, client.recv(malformed));
+                assertEquals(4, malformed.position());
+
+                // Non-zero starting position is preserved and advanced by exact written length.
+                wire.position(16);
+                long[] delay = {-1L};
+                int initialLen = client.sendPacket(wire, delay);
+                assertTrue(initialLen > 0);
+                assertEquals(16 + initialLen, wire.position());
+                assertTrue(delay[0] >= 0L);
+
+                // Server accepts and receives the Initial packet via default-path recv(ByteBuffer) over scoped IPv6.
+                wire.limit(16 + initialLen).position(16);
+                try (Connection server = Connection.accept(Pair.cid(), null, serverAddr, clientAddr, serverConfig)) {
+                    int consumed = server.recv(wire);
+                    assertEquals(initialLen, consumed);
+                    assertEquals(16 + initialLen, wire.position());
+                    for (int round = 0; round < 64 && (!client.isEstablished() || !server.isEstablished()); round++) {
+                        transferFast(client, server, wire, null);
+                        transferFast(server, client, wire, null);
+                    }
+                    assertTrue(client.isEstablished());
+                    assertTrue(server.isEstablished());
+
+                    // Drain any remaining ACK packets, then verify DONE (-1) leaves position and delay untouched.
+                    transferFast(client, server, wire, null);
+                    wire.clear();
+                    wire.position(24);
+                    delay[0] = 999L;
+                    assertEquals(-1, client.sendPacket(wire, delay));
+                    assertEquals(24, wire.position());
+                    assertEquals(999L, delay[0]);
+                }
+
+                // Closed connection rejects both recv(ByteBuffer) and sendPacket(ByteBuffer).
+                client.close();
+                wire.clear();
+                assertThrows(IllegalStateException.class, () -> client.sendPacket(wire));
+                assertThrows(IllegalStateException.class, () -> client.recv(wire));
+            }
+        }
+    }
+
+    private static void transferFast(Connection sender, Connection receiver, ByteBuffer wire, long[] delayOut) {
+        while (true) {
+            wire.clear();
+            int written = delayOut == null ? sender.sendPacket(wire) : sender.sendPacket(wire, delayOut);
+            if (written < 0)
+                return;
+
+            assertEquals(written, wire.position());
+            wire.flip();
+            while (wire.hasRemaining()) {
+                int consumed = receiver.recv(wire);
+                if (consumed < 0)
+                    break;
+            }
+        }
+    }
 }

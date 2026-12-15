@@ -116,9 +116,15 @@ final class Native {
     static native long connect(long config, byte[] serverName, byte[] sourceId, byte[] originalId, byte[] local,
             byte[] peer, boolean server);
 
+    static native long recvPathNew(byte[] from, byte[] to);
+
     static native int recv(long handle, ByteBuffer data, int offset, int length, byte[] from, byte[] to);
 
+    static native int recvDefault(long handle, long pathHandle, ByteBuffer data, int offset, int length);
+
     static native SendInfo send(long handle, ByteBuffer data, int offset, int length, byte[] from, byte[] to);
+
+    static native int sendPacket(long handle, ByteBuffer data, int offset, int length, long[] delayNanosOut);
 
     static native StreamResult streamRecv(long handle, long stream, ByteBuffer out, int offset, int length);
 
