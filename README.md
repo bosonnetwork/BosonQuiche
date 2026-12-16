@@ -19,7 +19,7 @@ without extra payload copies at the JNI boundary.
 | Android ARM64 | `boson-quiche-android` (AAR, `arm64-v8a`) | Android API 33+, 16 KB page aligned |
 
 All artifacts share the same four-part version (`<quiche-version>.<release>`,
-e.g. `0.30.1.1`). BoringSSL is statically linked and all non-JNI symbols are
+e.g. `0.30.1.2`). BoringSSL is statically linked and all non-JNI symbols are
 hidden so the library can coexist with other TLS stacks in the same process.
 
 ## Installation
@@ -33,12 +33,12 @@ platform(s). Multiple desktop classifiers can coexist on the same classpath.
 <dependency>
     <groupId>io.bosonnetwork</groupId>
     <artifactId>boson-quiche</artifactId>
-    <version>0.30.1.1</version>
+    <version>0.30.1.2</version>
 </dependency>
 <dependency>
     <groupId>io.bosonnetwork</groupId>
     <artifactId>boson-quiche-native</artifactId>
-    <version>0.30.1.1</version>
+    <version>0.30.1.2</version>
     <classifier>macos-aarch64</classifier>
     <scope>runtime</scope>
 </dependency>
@@ -51,7 +51,7 @@ JNI entry points, and pulls in `boson-quiche` transitively:
 
 ```groovy
 dependencies {
-    implementation 'io.bosonnetwork:boson-quiche-android:0.30.1.1'
+    implementation 'io.bosonnetwork:boson-quiche-android:0.30.1.2'
 }
 ```
 

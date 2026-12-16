@@ -34,12 +34,12 @@ never installs anything.
 
 ### 1. Set the release version
 
-Versions use `<quiche-version>.<release>` (for example `0.30.1.1`). Update the
+Versions use `<quiche-version>.<release>` (for example `0.30.1.2`). Update the
 version in all four POMs (`pom.xml`, `native/pom.xml`, `api/pom.xml`,
 `android/pom.xml`):
 
 ```sh
-mvn versions:set -DnewVersion=0.30.1.1 -DgenerateBackupPoms=false
+mvn versions:set -DnewVersion=0.30.1.2 -DgenerateBackupPoms=false
 ```
 
 Keep `quiche.version` aligned with `native/quiche.json`, and only increment
@@ -96,6 +96,6 @@ the validated deployment in the Central Portal and click **Publish** to release.
 ### 5. Tag and bump to the next `-SNAPSHOT`
 
 ```sh
-git tag -a v0.30.1.1 -m "Release 0.30.1.1"
-mvn versions:set -DnewVersion=0.30.1.2-SNAPSHOT -DgenerateBackupPoms=false
+git tag -a v0.30.1.2 -m "Release 0.30.1.2"
+mvn versions:set -DnewVersion=0.30.1.2 -DgenerateBackupPoms=false
 ```

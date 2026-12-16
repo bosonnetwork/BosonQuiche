@@ -70,7 +70,7 @@ You can also invoke CMake directly without Maven or Python for host development:
 
 ```sh
 cd native
-cmake --preset host-macos-arm64 -DBOSON_BINDING_ABI=1 -DBOSON_BINDING_VERSION=0.30.1.1
+cmake --preset host-macos-arm64 -DBOSON_BINDING_ABI=1 -DBOSON_BINDING_VERSION=0.30.1.2
 cmake --build target/cmake --parallel 4
 ```
 
