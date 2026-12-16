@@ -96,6 +96,6 @@ the validated deployment in the Central Portal and click **Publish** to release.
 ### 5. Tag and bump to the next `-SNAPSHOT`
 
 ```sh
-git tag -a v0.30.1.2 -m "Release 0.30.1.2"
-mvn versions:set -DnewVersion=0.30.1.2 -DgenerateBackupPoms=false
+git tag -a 0.30.1.2 -m "Release 0.30.1.2"
+mvn versions:set -DnewVersion=0.30.1.3-SNAPSHOT -DgenerateBackupPoms=false
 ```
